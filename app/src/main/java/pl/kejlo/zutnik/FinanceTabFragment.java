@@ -1,9 +1,11 @@
 package pl.kejlo.zutnik;
 
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -513,15 +515,12 @@ public class FinanceTabFragment extends ZutnikTabFragment implements FinanceAdap
         List<String> lines = new ArrayList<>();
         lines.add(record.getSafeTitle());
 
-        if (record.amountText != null) {
-            lines.add(getString(record.isPayment ? R.string.finance_line_outstanding : R.string.finance_line_amount,
-                    record.formatMoney(record.amountText)));
-        }
-        if (record.chargeText != null) {
-            lines.add(getString(R.string.finance_line_charge, record.formatMoney(record.chargeText)));
-        }
-        if (record.paidText != null) {
-            lines.add(getString(R.string.finance_line_paid, record.formatMoney(record.paidText)));
+        String amount = record.getDisplayAmount();
+        if (amount != null) {
+            int amountLabel = !record.isPayment ? R.string.finance_line_paid
+                    : record.getStatus() == FinanceRecord.Status.OVERPAID ? R.string.finance_line_overpayment
+                    : R.string.finance_line_outstanding;
+            lines.add(getString(amountLabel, amount));
         }
         if (record.dueDateText != null) {
             lines.add(getString(R.string.finance_line_due_date, record.dueDateText));
@@ -529,9 +528,8 @@ public class FinanceTabFragment extends ZutnikTabFragment implements FinanceAdap
         if (record.paidDateText != null) {
             lines.add(getString(R.string.finance_line_paid_date, record.paidDateText));
         }
-        if (record.balanceText != null) {
-            lines.add(getString(record.isPayment ? R.string.finance_line_settlements : R.string.finance_line_balance,
-                    record.formatMoney(record.balanceText)));
+        if (!record.isPayment && record.balanceValue > 0) {
+            lines.add(getString(R.string.finance_line_overpayment, record.formatMoney(record.balanceText)));
         }
         if (record.hasAccount()) {
             lines.add(getString(R.string.finance_line_account, record.getCopyableAccount()));
@@ -573,6 +571,22 @@ public class FinanceTabFragment extends ZutnikTabFragment implements FinanceAdap
             clipboard.setPrimaryClip(ClipData.newPlainText("finance_details", buildDetailsText(record)));
             Toast.makeText(requireContext(), R.string.finance_copy_details_success, Toast.LENGTH_SHORT).show();
         }
+    }
+
+    @Override
+    public void onOpenPaymentQr() {
+        new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.finance_payment_qr)
+                .setMessage(R.string.finance_payment_qr_steps)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.finance_open_usosweb, (dialog, which) -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://usosweb.zut.edu.pl/")));
+                    } catch (ActivityNotFoundException ignored) {
+                        Toast.makeText(requireContext(), R.string.web_link_open_external_error, Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .show();
     }
 
     private void showAccountVerificationDialog() {

@@ -137,6 +137,8 @@ public class UsosOAuthCallbackActivity extends PhoneAwareActivity {
                 ZutnikSession session = ZutnikSession.getInstance(UsosOAuthCallbackActivity.this);
                 session.updateUsosUser(userId, username, at.token, at.tokenSecret, photoUrl, studentNumber);
                 session.saveToPreferences(UsosOAuthCallbackActivity.this);
+                androidx.core.app.NotificationManagerCompat.from(this)
+                        .cancel(BackgroundSyncWorker.NOTIF_ID_SESSION_EXPIRED);
 
                 Log.d(TAG, "USOS login OK: " + username + " (" + userId + ")");
 

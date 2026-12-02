@@ -23,10 +23,11 @@ public final class FinanceNotificationPlanner {
         LocalDate targetDate = today.plusDays(DUE_REMINDER_DAYS);
         List<FinanceRecord> matches = new ArrayList<>();
         for (FinanceRecord record : records) {
-            if (record == null || record.isBookedInSystem()) {
+            if (record == null || record.getStatus() != FinanceRecord.Status.DUE) {
                 continue;
             }
-            if (targetDate.equals(record.getDueDate())) {
+            LocalDate deadline = record.getDueDate();
+            if (deadline != null && !deadline.isBefore(today) && !deadline.isAfter(targetDate)) {
                 matches.add(record);
             }
         }

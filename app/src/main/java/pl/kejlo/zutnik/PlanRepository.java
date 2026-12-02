@@ -179,6 +179,7 @@ public class PlanRepository {
         public String headerLabel;
         public boolean cachedRangeAvailable;
         public boolean verifiedRange;
+        public boolean archivedRange;
         public long cacheTimestampMs;
         public String searchError;
 
@@ -846,6 +847,11 @@ public class PlanRepository {
     private static final String PREFS_PLAN = "zutnik_plan";
     private static final String KEY_SAVED_SEARCHES = "plan_saved_searches_json";
 
+    static boolean isSearchCategory(String category) {
+        return "teacher".equals(category) || "room".equals(category)
+                || "subject".equals(category) || "group".equals(category);
+    }
+
     public static List<SavedSearch> loadSavedSearches(Context context) {
         if (context == null)
             return new ArrayList<>();
@@ -858,7 +864,10 @@ public class PlanRepository {
             JSONArray arr = new JSONArray(json);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.getJSONObject(i);
-                list.add(new SavedSearch(o.optString("lbl"), o.optString("ck"), o.optString("cl"), o.optString("q")));
+                String category = o.optString("ck");
+                if (isSearchCategory(category)) {
+                    list.add(new SavedSearch(o.optString("lbl"), category, o.optString("cl"), o.optString("q")));
+                }
             }
         } catch (Exception ignored) {
         }
@@ -1296,9 +1305,13 @@ public class PlanRepository {
             boolean allowNetworkRefresh,
             PlanDebug debug) throws IOException, JSONException {
         if (appContext != null && ZutnikSession.getInstance(appContext).isUsosLogin()) {
+            UsosTimetableStore store = UsosTimetableStore.get(appContext);
+            if (allowNetworkRefresh && "notifications".equals(viewMode)) {
+                return store.loadNotificationRange(rangeStart, rangeEnd, debug);
+            }
             boolean partialAllowed = "day".equals(viewMode) || "week".equals(viewMode)
                     || "month".equals(viewMode);
-            return UsosTimetableStore.get(appContext).loadRange(
+            return store.loadRange(
                     rangeStart, rangeEnd, allowNetworkRefresh, forceScopeRefresh, partialAllowed, debug);
         }
         long now = System.currentTimeMillis();
@@ -1630,6 +1643,7 @@ public class PlanRepository {
             UsosTimetableStore store = UsosTimetableStore.get(appContext);
             r.cachedRangeAvailable = store.isRangeCached(rangeStart, rangeEnd);
             r.verifiedRange = store.hasVerifiedRange(rangeStart, rangeEnd);
+            r.archivedRange = store.isArchivedRange(rangeEnd);
         }
 
         List<PlanEventRaw> entries = new ArrayList<>();
@@ -1803,12 +1817,22 @@ public class PlanRepository {
 
     private List<SubjectFilterItem> buildAvailableSubjectFilterItems(
             Map<LocalDate, List<PlanEventRaw>> byDate, LocalDate start, LocalDate end) {
+        return buildAvailableSubjectFilterItems(byDate, start, end, null);
+    }
+
+    List<SubjectFilterItem> loadCachedSubjectsForGradeSemester(GradeSemester term) {
+        return buildAvailableSubjectFilterItems(Collections.emptyMap(), term.start, term.finish, term.id);
+    }
+
+    private List<SubjectFilterItem> buildAvailableSubjectFilterItems(
+            Map<LocalDate, List<PlanEventRaw>> byDate, LocalDate start, LocalDate end, String termId) {
         if (appContext == null || !ZutnikSession.getInstance(appContext).isUsosLogin()) {
             return buildSubjectFilterItems(byDate, start, end);
         }
         Map<LocalDate, List<PlanEventRaw>> enriched = new HashMap<>(byDate);
         List<PlanEventRaw> subjects = new ArrayList<>(enriched.getOrDefault(start, Collections.emptyList()));
         for (JSONObject group : UsosTimetableStore.get(appContext).getCachedGroups(start, end)) {
+            if (termId != null && !termId.equals(group.optString("term_id"))) continue;
             PlanEventRaw raw = new PlanEventRaw();
             JSONObject name = group.optJSONObject("course_name");
             JSONObject type = group.optJSONObject("class_type");
@@ -2040,30 +2064,8 @@ public class PlanRepository {
     }
 
     private AcademicRange resolveCurrentAcademicTermRange(LocalDate date) {
-        LocalDate now = date != null ? date : LocalDate.now();
-        int month = now.getMonthValue();
-
-        // Winter term: October -> February
-        if (month >= 10) {
-            int yStart = now.getYear();
-            int yEnd = yStart + 1;
-            LocalDate start = LocalDate.of(yStart, 10, 1);
-            LocalDate end = LocalDate.of(yEnd, 2, LocalDate.of(yEnd, 2, 1).lengthOfMonth());
-            return new AcademicRange(start, end);
-        }
-        if (month <= 2) {
-            int yEnd = now.getYear();
-            int yStart = yEnd - 1;
-            LocalDate start = LocalDate.of(yStart, 10, 1);
-            LocalDate end = LocalDate.of(yEnd, 2, LocalDate.of(yEnd, 2, 1).lengthOfMonth());
-            return new AcademicRange(start, end);
-        }
-
-        // Summer term: March -> September
-        int y = now.getYear();
-        LocalDate start = LocalDate.of(y, 3, 1);
-        LocalDate end = LocalDate.of(y, 9, 30);
-        return new AcademicRange(start, end);
+        LocalDate start = PlanSyncPolicy.defaultSemesterStart(date != null ? date : LocalDate.now());
+        return new AcademicRange(start, start.plusMonths(start.getMonthValue() == 10 ? 5 : 7).minusDays(1));
     }
 
     private String resolveFilterTypeKey(PlanEventRaw e) {

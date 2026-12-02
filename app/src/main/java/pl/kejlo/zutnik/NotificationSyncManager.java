@@ -10,7 +10,6 @@ import android.os.Build;
 
 import androidx.core.content.ContextCompat;
 import androidx.work.Constraints;
-import androidx.work.Data;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.NetworkType;
@@ -28,8 +27,8 @@ public final class NotificationSyncManager {
 
     public static final String UNIQUE_WORK_NAME = "zutnik_background_sync";
     public static final String UNIQUE_BOOTSTRAP_WORK_NAME = "zutnik_background_sync_bootstrap";
-    public static final long SYNC_INTERVAL_MINUTES = 6L * 60L;
-    private static final long SYNC_FLEX_MINUTES = 60L;
+    public static final long SYNC_INTERVAL_MINUTES = 90L;
+    private static final long SYNC_FLEX_MINUTES = 15L;
     private static final String PREFS_RUNTIME = "zutnik_sync_runtime";
     private static final String KEY_BOOTSTRAP_SYNC_SCOPE = "bootstrap_sync_scope_v2";
     private static final String PREFS_BG = "zutnik_background_sync_cache";
@@ -219,7 +218,7 @@ public final class NotificationSyncManager {
         boolean gradesBaselineReady = !requiresGradesBaseline
                 || GradesNotificationStateStore.isBaselineReady(appContext, scope);
         boolean planBaselineReady = !requiresPlanBaseline
-                || bgPrefs.getBoolean(scopedPrefKey(KEY_PLAN_BASELINE_READY, scope), false);
+                || bgPrefs.getBoolean(scopedPrefKey(KEY_PLAN_BASELINE_READY, planScope(scope)), false);
         boolean financeBaselineReady = !requiresFinanceBaseline
                 || bgPrefs.getBoolean(scopedPrefKey(KEY_FINANCE_BASELINE_READY, scope), false);
 
@@ -236,9 +235,6 @@ public final class NotificationSyncManager {
                 .build();
 
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(BackgroundSyncWorker.class)
-                .setInputData(new Data.Builder()
-                        .putBoolean(BackgroundSyncWorker.INPUT_BOOTSTRAP_PREFETCH, true)
-                        .build())
                 .setConstraints(constraints)
                 .build();
 
@@ -281,6 +277,10 @@ public final class NotificationSyncManager {
 
     static String scopedPrefKey(String baseKey, String scope) {
         return baseKey + "_" + scopeHash(scope);
+    }
+
+    static String planScope(String scope) {
+        return ZutnikSession.getInstance().isUsosLogin() ? scope + "|plan_usos_v1" : scope;
     }
 
     private static String safeScopePart(String value) {

@@ -8,6 +8,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -26,6 +28,7 @@ public class GradesRepository {
     private static final String PREFS_CURRENT_GRADES_CACHE = "zutnik_current_grades_repository_cache";
     private static final String KEY_CURRENT_GRADES_JSON_PREFIX = "current_grades_json_";
     private static final String KEY_CURRENT_GRADES_TS_PREFIX = "current_grades_ts_";
+    private static final String KEY_SEMESTER_GRADES_PREFIX = "grades_by_semester_v1_";
 
     private static final String PROGRAMME_FIELDS =
             "id|programme[id|name|description|faculty[id|name]|mode_of_studies|level_of_studies|level]|status|admission_date|is_primary|stages[id|name]";
@@ -1269,6 +1272,184 @@ public class GradesRepository {
 
     public List<Grade> loadCurrentGrades() throws IOException, JSONException {
         return loadCurrentGrades(NetworkRefreshPolicy.Mode.SCREEN_AUTO);
+    }
+
+    static final class SemesterGrades {
+        final GradeSemester.Selection selection;
+        // A null list is a semester that hasn't been loaded yet. An empty list was verified by USOS.
+        final List<Grade> current;
+        final List<Grade> previous;
+        final Map<String, String> currentCourses;
+        final long fetchedAt;
+
+        SemesterGrades(GradeSemester.Selection selection, Map<String, List<Grade>> byTerm,
+                Map<String, String> currentCourses, long fetchedAt) {
+            this.selection = selection;
+            current = selection.current == null ? Collections.emptyList() : byTerm.get(selection.current.id);
+            previous = selection.previous == null ? Collections.emptyList() : byTerm.get(selection.previous.id);
+            this.currentCourses = currentCourses;
+            this.fetchedAt = fetchedAt;
+        }
+
+        boolean isFresh() {
+            return current != null && previous != null && fetchedAt > 0
+                    && (selection.current == null || currentCourses != null)
+                    && System.currentTimeMillis() - fetchedAt < CachePolicy.GRADES_TTL_MS;
+        }
+    }
+
+    private List<GradeSemester> planSemesters(Context context) {
+        return UsosTimetableStore.get(context).getCachedClassSemesters();
+    }
+
+    SemesterGrades readSemesterGrades(Context context) {
+        ZutnikSession session = ZutnikSession.getInstance(context);
+        if (session.isDemoLogin()) return demoSemesterGrades();
+        if (!session.isUsosLogin()) return null;
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_CURRENT_GRADES_CACHE, Context.MODE_PRIVATE);
+        String scope = session.getUserId();
+        if (scope == null || scope.isEmpty()) return null;
+        List<GradeSemester> plan = planSemesters(context);
+        String raw = SecureLocalData.readString(context, prefs, KEY_SEMESTER_GRADES_PREFIX + scope, null);
+        if (raw != null) {
+            try {
+                JSONObject saved = new JSONObject(raw);
+                Map<String, List<Grade>> byTerm = new HashMap<>();
+                JSONObject grades = saved.getJSONObject("grades");
+                Iterator<String> keys = grades.keys();
+                while (keys.hasNext()) {
+                    String termId = keys.next();
+                    JSONArray rows = grades.getJSONArray(termId);
+                    List<Grade> list = new ArrayList<>();
+                    for (int i = 0; i < rows.length(); i++) list.add(gradeFromJson(rows.getJSONObject(i)));
+                    byTerm.put(termId, list);
+                }
+                GradeSemester.Selection selection = GradeSemester.select(
+                        readTermDates(saved.getJSONArray("terms")), plan, LocalDate.now());
+                Map<String, String> currentCourses = null;
+                if (selection.current != null && selection.current.id.equals(saved.optString("coursesTerm"))) {
+                    JSONObject courses = saved.optJSONObject("courses");
+                    if (courses != null) {
+                        currentCourses = new java.util.LinkedHashMap<>();
+                        List<String> ids = new ArrayList<>();
+                        courses.keys().forEachRemaining(ids::add);
+                        ids.sort(Comparator.comparing(courses::optString, String.CASE_INSENSITIVE_ORDER));
+                        for (String id : ids) currentCourses.put(id, courses.getString(id));
+                    }
+                }
+                return new SemesterGrades(selection, byTerm, currentCourses, saved.getLong("fetchedAt"));
+            } catch (JSONException ignored) {
+                // A damaged cache can't establish which semester a grade belongs to.
+            }
+        }
+        if (plan.isEmpty()) return null;
+        return new SemesterGrades(GradeSemester.select(Collections.emptyList(), plan, LocalDate.now()),
+                Collections.emptyMap(), null, 0L);
+    }
+
+    SemesterGrades refreshSemesterGrades(Context context) throws IOException, JSONException {
+        ZutnikSession session = ZutnikSession.getInstance(context);
+        if (session.isDemoLogin()) return demoSemesterGrades();
+        if (!session.isUsosLogin()) throw new IOException("Missing USOS session");
+        String scope = session.getUserId();
+        if (scope == null || scope.isEmpty()) throw new IOException("Missing USOS user ID");
+        JSONObject courses = fetchCoursesResponse(false, "false");
+        List<GradeSemester> plan = planSemesters(context);
+        List<GradeSemester> terms = readTermDates(courses.optJSONArray("terms"));
+        List<String> missingDates = getTermIdsForCourses(courses);
+        for (GradeSemester term : terms) missingDates.remove(term.id);
+        for (GradeSemester term : plan) missingDates.remove(term.id);
+        if (!missingDates.isEmpty()) {
+            JSONObject dates = UsosApi.get("services/terms/terms",
+                    Collections.singletonMap("term_ids", joinWithPipe(missingDates)));
+            JSONArray rows = new JSONArray();
+            for (String id : missingDates) rows.put(dates.opt(id));
+            terms.addAll(readTermDates(rows));
+        }
+        if (terms.isEmpty() && plan.isEmpty() && !getTermIdsForCourses(courses).isEmpty()) {
+            throw new JSONException("No academic term dates");
+        }
+        GradeSemester.Selection selection = GradeSemester.select(terms, plan, LocalDate.now());
+        List<String> requested = new ArrayList<>();
+        if (selection.current != null) requested.add(selection.current.id);
+        if (selection.previous != null) requested.add(selection.previous.id);
+
+        Map<String, List<Grade>> byTerm = new java.util.LinkedHashMap<>();
+        if (!requested.isEmpty()) {
+            JSONObject response = fetchGradesTerms2(joinWithPipe(requested), Collections.emptyList());
+            JSONObject ects;
+            try {
+                ects = UsosApi.get("services/courses/user_ects_points", null);
+            } catch (IOException | JSONException ignored) {
+                ects = new JSONObject();
+            }
+            for (String termId : requested) {
+                if (response.optJSONObject(termId) == null) {
+                    throw new JSONException("Invalid grades for term " + termId);
+                }
+                byTerm.put(termId, mapGrades(termId, courses, ects, response));
+            }
+        }
+        if (Thread.currentThread().isInterrupted() || ZutnikSession.getInstance() != session
+                || !scope.equals(session.getUserId())) {
+            throw new java.io.InterruptedIOException("Grades request no longer active");
+        }
+
+        long now = System.currentTimeMillis();
+        JSONArray savedTerms = new JSONArray();
+        Map<String, GradeSemester> allTerms = new java.util.LinkedHashMap<>();
+        for (GradeSemester term : terms) allTerms.put(term.id, term);
+        for (GradeSemester term : plan) allTerms.put(term.id, term);
+        for (GradeSemester term : allTerms.values()) {
+            savedTerms.put(new JSONObject().put("id", term.id)
+                    .put("start_date", term.start.toString()).put("finish_date", term.finish.toString()));
+        }
+        JSONObject savedGrades = new JSONObject();
+        for (Map.Entry<String, List<Grade>> entry : byTerm.entrySet()) {
+            JSONArray rows = new JSONArray();
+            for (Grade grade : entry.getValue()) rows.put(gradeToJson(grade));
+            savedGrades.put(entry.getKey(), rows);
+        }
+        JSONObject saved = new JSONObject().put("fetchedAt", now).put("terms", savedTerms).put("grades", savedGrades);
+        Map<String, String> currentCourses = new java.util.LinkedHashMap<>();
+        if (selection.current != null) {
+            List<CourseInfo> roster = new ArrayList<>(buildCourseMapForTerm(courses, selection.current.id).values());
+            roster.sort(Comparator.comparing(course -> course.name, String.CASE_INSENSITIVE_ORDER));
+            for (CourseInfo course : roster) currentCourses.put(course.id, course.name);
+            saved.put("coursesTerm", selection.current.id).put("courses", new JSONObject(currentCourses));
+        }
+        SecureLocalData.putString(context, context.getSharedPreferences(PREFS_CURRENT_GRADES_CACHE, Context.MODE_PRIVATE),
+                KEY_SEMESTER_GRADES_PREFIX + scope, saved.toString());
+        return new SemesterGrades(selection, byTerm, currentCourses, now);
+    }
+
+    private List<GradeSemester> readTermDates(JSONArray rows) {
+        List<GradeSemester> result = new ArrayList<>();
+        if (rows == null) return result;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) continue;
+            String id = row.optString("id", "").trim();
+            try {
+                LocalDate start = LocalDate.parse(row.optString("start_date", ""));
+                LocalDate finish = LocalDate.parse(row.optString("finish_date", ""));
+                if (!id.isEmpty() && !finish.isBefore(start)) result.add(new GradeSemester(id, start, finish));
+            } catch (DateTimeParseException ignored) {
+                // Incomplete records can be filled from the plan or the terms endpoint.
+            }
+        }
+        return result;
+    }
+
+    private SemesterGrades demoSemesterGrades() {
+        GradeSemester current = new GradeSemester("demo-2025Z", LocalDate.of(2025, 10, 1), LocalDate.of(2026, 2, 28));
+        GradeSemester previous = new GradeSemester("demo-2025L", LocalDate.of(2025, 3, 1), LocalDate.of(2025, 9, 30));
+        Map<String, List<Grade>> byTerm = new HashMap<>();
+        byTerm.put(current.id, DemoDataProvider.loadCurrentGrades());
+        byTerm.put(previous.id, DemoDataProvider.loadGradesForSemester(previous.id));
+        return new SemesterGrades(new GradeSemester.Selection(current, previous), byTerm,
+                Collections.emptyMap(), System.currentTimeMillis());
     }
 
     public List<Grade> loadCurrentGrades(NetworkRefreshPolicy.Mode mode) throws IOException, JSONException {

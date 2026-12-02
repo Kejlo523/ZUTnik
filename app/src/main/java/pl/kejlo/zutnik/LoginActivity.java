@@ -59,7 +59,9 @@ public class LoginActivity extends PhoneAwareActivity {
         ZutnikSession session = ZutnikSession.getInstance(this);
         String shortcutAction = AppShortcutRouter.extractAction(getIntent());
 
-        if (session.isLoggedIn()) {
+        boolean sessionExpired = getIntent().getBooleanExtra(EXTRA_SESSION_EXPIRED, false)
+                && BackgroundSyncWorker.hasExpiredToken(this);
+        if (session.isLoggedIn() && !sessionExpired) {
             AppShortcutRouter.clearPending(this);
             Intent i = AppShortcutRouter.createMainIntent(this, shortcutAction);
             i.putExtra(MainShellActivity.EXTRA_REQUEST_NOTIF_PERMISSION, false);
@@ -84,7 +86,7 @@ public class LoginActivity extends PhoneAwareActivity {
 
         applyLoginWindowInsets();
 
-        if (getIntent().getBooleanExtra(EXTRA_SESSION_EXPIRED, false)) {
+        if (sessionExpired) {
             Toast.makeText(this, R.string.session_expired_toast, Toast.LENGTH_LONG).show();
         }
 

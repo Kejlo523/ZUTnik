@@ -24,7 +24,7 @@ public class GroupedGradesAdapter extends RecyclerView.Adapter<RecyclerView.View
         public Grade finalGrade;
         public boolean finalMissing = false;
         public boolean hasNew = false;
-        public boolean emptyFromPlanFilter = false;
+        public boolean ungraded = false;
         public final List<Grade> others = new ArrayList<>();
         public boolean expanded = false;
 
@@ -181,7 +181,7 @@ public class GroupedGradesAdapter extends RecyclerView.Adapter<RecyclerView.View
             h.expandIcon.setRotation(target);
         }
 
-        if (g.emptyFromPlanFilter) {
+        if (g.ungraded) {
             h.finalRow.setVisibility(View.VISIBLE);
             h.finalPill.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f);
             h.finalPill.setText(ctx.getString(R.string.common_dash));

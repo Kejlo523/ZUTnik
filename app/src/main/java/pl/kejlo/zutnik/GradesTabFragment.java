@@ -1,7 +1,6 @@
 package pl.kejlo.zutnik;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -13,9 +12,7 @@ import android.view.MenuInflater;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ArrayAdapter;
 import android.widget.PopupMenu;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -23,12 +20,9 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.view.MenuProvider;
+import androidx.recyclerview.widget.ConcatAdapter;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
-
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -41,16 +35,10 @@ import java.util.Set;
 
 public class GradesTabFragment extends ZutnikTabFragment {
 
-    // Core student data uses short TTL to keep study/semester/grades in sync.
-    private static final long GRADES_CACHE_TTL_MS = CachePolicy.GRADES_TTL_MS;
-    private static final long SEMESTERS_CACHE_TTL_MS = CachePolicy.SEMESTERS_TTL_MS;
-    private static final String GRADES_CACHE_PREFS_NAME = "grades_cache";
     private static final String KEY_GRADES_GROUPING = "grades_grouping_enabled";
-    private static final String ACTIVE_GRADES_CACHE_SEMESTER_ID = "active_terms_v4";
-    private static final String KEY_GRADES_LAST_NETWORK_TS_PREFIX = "grades_last_network_ts_";
+    private static final String STATE_PREVIOUS_EXPANDED = "previous_grades_expanded";
+    private static final String STATE_PREVIOUS_TERM = "previous_grades_term";
 
-    private Spinner spinnerStudies;
-    private Spinner spinnerSemesters;
     private RecyclerView listGrades;
     private View gradesProgress;
     private TextView tvEmpty;
@@ -71,20 +59,25 @@ public class GradesTabFragment extends ZutnikTabFragment {
     private boolean groupingEnabled = true;
     private final List<Grade> currentGradesRaw = new ArrayList<>();
     private final List<PlanRepository.SubjectFilterItem> planFilterItems = new ArrayList<>();
+    private Map<String, String> currentCourses = Collections.emptyMap();
 
-    private final List<Study> studies = new ArrayList<>();
-    private final List<Semester> semesters = new ArrayList<>();
+    private GradesAdapter previousFlatAdapter;
+    private GroupedGradesAdapter previousGroupedAdapter;
+    private PreviousSemesterAdapter previousSection;
+    private ConcatAdapter gradeSections;
+    private RecyclerView.Adapter<?> visibleCurrentAdapter;
+    private RecyclerView.Adapter<?> visiblePreviousAdapter;
+    private String previousTermId;
+    private boolean previousExpanded;
+    private boolean currentSectionEmpty;
+    private boolean gradesUnavailable;
+    private List<Grade> previousGrades;
 
-    private ArrayAdapter<String> semestersAdapter;
-
-    private final java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newCachedThreadPool();
+    private java.util.concurrent.ExecutorService executor;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
-
-    private java.util.concurrent.Future<?> currentSemestersFuture;
     private java.util.concurrent.Future<?> currentGradesFuture;
-    private java.util.concurrent.Future<?> currentPlanFilterFuture;
-    private java.util.concurrent.Future<?> currentInitFuture;
     private java.util.concurrent.Future<?> currentCreditSummaryFuture;
+    private int gradesRequestId;
     private int creditSummaryRequestId;
 
     @Override
@@ -112,8 +105,13 @@ public class GradesTabFragment extends ZutnikTabFragment {
 
         toolbar = view.findViewById(R.id.toolbar);
 
-        spinnerStudies = view.findViewById(R.id.spinnerStudies);
-        spinnerSemesters = view.findViewById(R.id.spinnerSemesters);
+        view.findViewById(R.id.spinnerStudies).setVisibility(View.GONE);
+        view.findViewById(R.id.spinnerSemesters).setVisibility(View.GONE);
+        executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        if (savedInstanceState != null) {
+            previousExpanded = savedInstanceState.getBoolean(STATE_PREVIOUS_EXPANDED);
+            previousTermId = savedInstanceState.getString(STATE_PREVIOUS_TERM);
+        }
         listGrades = view.findViewById(R.id.listGrades);
         gradesProgress = view.findViewById(R.id.gradesProgress);
         tvEmpty = view.findViewById(R.id.tvEmpty);
@@ -122,7 +120,7 @@ public class GradesTabFragment extends ZutnikTabFragment {
         tvEctsValue = view.findViewById(R.id.tvEctsValue);
         tvEctsTotalValue = view.findViewById(R.id.tvEctsTotalValue);
         tvEctsBreakdown = view.findViewById(R.id.tvEctsBreakdown);
-        updateGradesDataFreshness(false);
+        updateGradesDataFreshness(0L);
 
         listGrades.setLayoutManager(new LinearLayoutManager(requireContext()));
         groupingEnabled = requireContext()
@@ -130,11 +128,13 @@ public class GradesTabFragment extends ZutnikTabFragment {
                 .getBoolean(KEY_GRADES_GROUPING, true);
         flatAdapter = new GradesAdapter(currentGradesRaw);
         groupedAdapter = new GroupedGradesAdapter();
-        listGrades.setAdapter(groupingEnabled ? groupedAdapter : flatAdapter);
-
-        onTabActivated();
-
-        setupSemestersSpinner();
+        previousFlatAdapter = new GradesAdapter(Collections.emptyList());
+        previousGroupedAdapter = new GroupedGradesAdapter();
+        previousSection = new PreviousSemesterAdapter();
+        visibleCurrentAdapter = groupingEnabled ? groupedAdapter : flatAdapter;
+        gradeSections = new ConcatAdapter(visibleCurrentAdapter, previousSection);
+        listGrades.setAdapter(gradeSections);
+        super.onTabActivated();
 
         requireActivity().addMenuProvider(new MenuProvider() {
             @Override
@@ -179,9 +179,8 @@ public class GradesTabFragment extends ZutnikTabFragment {
             }
         }, getViewLifecycleOwner());
 
-        showCachedCurrentGradesIfAvailable();
-        runInitialLoad();
-        loadPlanFilterItemsAsync(false);
+        reloadCurrentGrades(false);
+        refreshCreditSummaryForActiveStudyAsync();
     }
 
     private void showGradesOptionsMenu(@NonNull View anchor) {
@@ -261,333 +260,41 @@ public class GradesTabFragment extends ZutnikTabFragment {
     @Override
     protected void onTabActivated() {
         super.onTabActivated();
+        if (listGrades == null || !isTabCurrentlyVisible()) return;
         applyGradesView();
         markCurrentGradesAsSeenIfVisible();
-        if (planFilterItems.isEmpty()) {
-            loadPlanFilterItemsAsync(false);
-        }
+        if (!gradesDataLoading) reloadCurrentGrades(false);
+    }
+
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean(STATE_PREVIOUS_EXPANDED, previousExpanded);
+        outState.putString(STATE_PREVIOUS_TERM, previousTermId);
     }
 
     @Override
     public void onDestroyView() {
-        super.onDestroyView();
-        if (currentInitFuture != null) {
-            currentInitFuture.cancel(true);
-        }
-        if (currentSemestersFuture != null) {
-            currentSemestersFuture.cancel(true);
-        }
-        if (currentGradesFuture != null) {
-            currentGradesFuture.cancel(true);
-        }
-        if (currentPlanFilterFuture != null) {
-            currentPlanFilterFuture.cancel(true);
-        }
-        if (currentCreditSummaryFuture != null) {
-            currentCreditSummaryFuture.cancel(true);
-        }
+        if (currentGradesFuture != null) currentGradesFuture.cancel(true);
+        if (currentCreditSummaryFuture != null) currentCreditSummaryFuture.cancel(true);
+        gradesRequestId++;
+        creditSummaryRequestId++;
+        handler.removeCallbacksAndMessages(null);
+        executor.shutdownNow();
         LoadingMotionController.setRefreshing(gradesRefreshIcon, false);
         gradesRefreshAction = null;
         gradesRefreshIcon = null;
         gradesDataLoading = false;
         creditSummaryLoading = false;
-        executor.shutdownNow();
+        listGrades = null;
+        currentGradesRaw.clear();
+        previousGrades = null;
+        planFilterItems.clear();
+        currentCourses = Collections.emptyMap();
+        visiblePreviousAdapter = null;
+        super.onDestroyView();
     }
 
-    // Initial load
-    private void runInitialLoad() {
-        if (currentInitFuture != null) {
-            currentInitFuture.cancel(true);
-        }
-        if (currentCreditSummaryFuture != null) {
-            currentCreditSummaryFuture.cancel(true);
-        }
-        executeInitTask();
-    }
-
-    private void executeInitTask() {
-        showLoading(true);
-        currentInitFuture = executor.submit(() -> {
-            List<Semester> result = null;
-            Exception error = null;
-            boolean fromCache = false;
-            int expectedStudyIndex = ZutnikSession.getInstance().getActiveStudyIndex();
-            Study activeStudyForCache = getActiveStudySnapshot();
-            String expectedStudyId = activeStudyForCache != null ? normalizeStudyId(activeStudyForCache.przynaleznoscId)
-                    : null;
-
-            if (activeStudyForCache != null) {
-                List<Semester> cached = loadSemestersFromCache(activeStudyForCache);
-                if (cached != null && !cached.isEmpty()) {
-                    result = cached;
-                    fromCache = true;
-                }
-            }
-
-            if (result == null) {
-                try {
-                    GradesRepository repo = new GradesRepository();
-                    result = repo.loadSemesters(false);
-                } catch (Exception e) {
-                    error = e;
-                }
-            }
-
-            // Fallback: If network failed, try disk cache
-            if (result == null) {
-                ZutnikSession s = ZutnikSession.getInstance();
-                if (activeStudyForCache != null) {
-                    List<Semester> cached = loadSemestersFromCache(activeStudyForCache);
-                    if (cached != null && !cached.isEmpty()) {
-                        result = cached;
-                        fromCache = true;
-                        error = null; // Clear error
-                    }
-                }
-            }
-
-            final List<Semester> finalResult = result;
-            final Exception finalError = error;
-            final boolean finalFromCache = fromCache;
-
-            handler.post(() -> {
-                showLoading(false);
-                if (!isExpectedStudyContext(expectedStudyIndex, expectedStudyId)) {
-                    return;
-                }
-
-                if (finalError != null) {
-                    String message = friendlyUsosErrorMessage(finalError);
-                    // Support suppression of "Unable to resolve host" toast
-                    boolean isDnsError = message.contains("Unable to resolve host");
-                    boolean isOffline = !NetworkStatusHelper.isNetworkAvailable(requireContext());
-
-                    if (isOffline || isDnsError) {
-                        android.util.Log.d("GradesTabFragment", "Suppressed toast error: " + message);
-                    } else {
-                        Toast.makeText(
-                                requireContext(),
-                                getString(R.string.grades_error_initial_load, message),
-                                Toast.LENGTH_LONG).show();
-                    }
-                    showEmptyState(currentGradesRaw.isEmpty());
-                    return;
-                }
-
-                // If loaded successfully from network (not cache), persist it
-                if (!finalFromCache && finalResult != null && !finalResult.isEmpty()) {
-                    ZutnikSession s = ZutnikSession.getInstance();
-                    Study active = s.getActiveStudy();
-                    if (active != null) {
-                        saveSemestersToCache(active, finalResult);
-                    }
-                }
-
-                // 1) Update the list of semesters
-                semesters.clear();
-                if (finalResult != null) {
-                    semesters.addAll(finalResult);
-                }
-
-                List<String> semNames = new ArrayList<>();
-                boolean usos = ZutnikSession.getInstance().isUsosLogin();
-                for (Semester s : semesters) {
-                    if (usos && s.rokAkademicki != null
-                            && s.rokAkademicki.toLowerCase(Locale.ROOT).contains("semestr")) {
-                        semNames.add(s.rokAkademicki);
-                    } else {
-                        semNames.add(
-                                getString(
-                                        R.string.grades_semester_label,
-                                        s.nrSemestru,
-                                        s.rokAkademicki));
-                    }
-                }
-
-                semestersAdapter.clear();
-                semestersAdapter.addAll(semNames);
-                semestersAdapter.notifyDataSetChanged();
-
-                // 2) Studies spinner based on ZutnikSession
-                setupStudiesSpinner();
-                refreshCreditSummaryForActiveStudyAsync();
-
-                // 3) Grades are loaded from active USOS terms; semester choices stay hidden.
-                reloadCurrentGrades(false);
-            });
-        });
-    }
-
-    // Study spinner
-    private void setupStudiesSpinner() {
-        ZutnikSession session = ZutnikSession.getInstance();
-        List<Study> sessionStudies = session.getStudies();
-
-        // Grades are account-level in the USOS flow, so the visible study selector only
-        // suggests precision that the grades endpoint does not reliably provide.
-        spinnerStudies.setVisibility(View.GONE);
-        if (sessionStudies == null || sessionStudies.isEmpty()) {
-            setEctsSummary(null, null);
-            updateGradesDataFreshness(false);
-            return;
-        }
-
-        studies.clear();
-        studies.addAll(sessionStudies);
-    }
-
-    // Semester spinner
-    private void setupSemestersSpinner() {
-        spinnerSemesters.setVisibility(View.GONE);
-        semestersAdapter = new ArrayAdapter<>(
-                requireContext(),
-                R.layout.spinner_item_dark,
-                new ArrayList<>());
-        semestersAdapter.setDropDownViewResource(R.layout.spinner_dropdown_item_dark);
-        spinnerSemesters.setAdapter(semestersAdapter);
-    }
-
-    // Loading semesters
-    private void reloadSemesters() {
-        reloadSemesters(false);
-    }
-
-    private void reloadSemesters(boolean forceNetwork) {
-        if (currentSemestersFuture != null) {
-            currentSemestersFuture.cancel(true);
-        }
-        if (currentGradesFuture != null) {
-            currentGradesFuture.cancel(true);
-        }
-        if (currentCreditSummaryFuture != null) {
-            currentCreditSummaryFuture.cancel(true);
-        }
-
-        executeLoadSemestersTask(forceNetwork);
-    }
-
-    private void executeLoadSemestersTask(boolean forceNetwork) {
-        showLoading(true);
-        currentSemestersFuture = executor.submit(() -> {
-            List<Semester> result = null;
-            Exception error = null;
-            boolean fromCache = false;
-            int expectedStudyIndex = ZutnikSession.getInstance().getActiveStudyIndex();
-            Study activeStudyForCache = getActiveStudySnapshot();
-            String expectedStudyId = activeStudyForCache != null ? normalizeStudyId(activeStudyForCache.przynaleznoscId)
-                    : null;
-
-            if (!forceNetwork && activeStudyForCache != null) {
-                List<Semester> cached = loadSemestersFromCache(activeStudyForCache);
-                if (cached != null && !cached.isEmpty()) {
-                    result = cached;
-                    fromCache = true;
-                }
-            }
-
-            if (result == null) {
-                try {
-                    GradesRepository repo = new GradesRepository();
-                    result = repo.loadSemesters(forceNetwork);
-                } catch (Exception e) {
-                    error = e;
-                }
-            }
-
-            if (result == null) {
-                // Try to load from disk cache
-                if (activeStudyForCache != null) {
-                    result = loadSemestersFromCache(activeStudyForCache);
-                    if (result != null) {
-                        // Found in cache -> clear error, we are good offline
-                        error = null;
-                        fromCache = true;
-                    }
-                }
-            }
-
-            final List<Semester> finalResult = result;
-            final Exception finalError = error;
-            final boolean finalFromCache = fromCache;
-
-            handler.post(() -> {
-                showLoading(false);
-                if (!isExpectedStudyContext(expectedStudyIndex, expectedStudyId)) {
-                    return;
-                }
-
-                if (finalError != null) {
-                    android.util.Log.e("ZUTnik-GRADES", "Failed to load semesters", finalError);
-                    String message = friendlyUsosErrorMessage(finalError);
-                    Toast.makeText(
-                            requireContext(),
-                            getString(R.string.grades_error_loading_semesters, message),
-                            Toast.LENGTH_LONG).show();
-                    return;
-                }
-
-                if (finalResult == null || finalResult.isEmpty()) {
-                    Toast.makeText(
-                            requireContext(),
-                            R.string.grades_no_semesters_for_study,
-                            Toast.LENGTH_SHORT).show();
-                    semesters.clear();
-                    semestersAdapter.clear();
-                    semestersAdapter.notifyDataSetChanged();
-
-                    currentGradesRaw.clear();
-                    applyGradesView();
-                    updateSummaryCards();
-                    updateGradesDataFreshness(false);
-                    refreshCreditSummaryForActiveStudyAsync();
-                    return;
-                }
-
-                // If loaded successfully from network (not cache), persist it
-                if (!finalFromCache) {
-                    ZutnikSession s = ZutnikSession.getInstance();
-                    Study active = s.getActiveStudy();
-                    if (active != null) {
-                        saveSemestersToCache(active, finalResult);
-                    }
-                }
-
-                semesters.clear();
-                semesters.addAll(finalResult);
-
-                // Build labels for the semester spinner
-                List<String> semNames = new ArrayList<>();
-                boolean usos = ZutnikSession.getInstance().isUsosLogin();
-                for (Semester s : semesters) {
-                    if (usos && s.rokAkademicki != null
-                            && s.rokAkademicki.toLowerCase(Locale.ROOT).contains("semestr")) {
-                        semNames.add(s.rokAkademicki);
-                    } else {
-                        semNames.add(
-                                getString(
-                                        R.string.grades_semester_label,
-                                        s.nrSemestru,
-                                        s.rokAkademicki));
-                    }
-                }
-
-                semestersAdapter.clear();
-                semestersAdapter.addAll(semNames);
-                semestersAdapter.notifyDataSetChanged();
-
-                // Refresh studies spinner from session (in case repository changed
-                // studies/activeStudyIndex)
-                setupStudiesSpinner();
-                refreshCreditSummaryForActiveStudyAsync();
-
-                // Grades are shown for active USOS terms, not from manual semester selection.
-                reloadCurrentGrades(forceNetwork);
-            });
-        });
-    }
-
-    // Loading grades
-    // Grade grouping for expandable subject view
     private List<PlanRepository.SubjectFilterItem> getHiddenPlanFilterItems() {
         Set<String> hidden = PlanSubjectFilterHelper.loadHiddenSubjectKeys(requireContext());
         if (hidden.isEmpty() || planFilterItems.isEmpty()) {
@@ -606,67 +313,63 @@ public class GradesTabFragment extends ZutnikTabFragment {
         return hiddenItems;
     }
 
-    private List<GroupedGradesAdapter.GradeGroup> buildGradeGroups(List<Grade> source) {
-        List<PlanRepository.SubjectFilterItem> hiddenItems = getHiddenPlanFilterItems();
-        List<Grade> filtered = filterGradesForDisplay(source, hiddenItems);
-        Map<String, GroupedGradesAdapter.GradeGroup> grouped = buildGradeGroupMap(filtered);
-        addVisiblePlanFilterPlaceholders(grouped, hiddenItems);
+    private List<GroupedGradesAdapter.GradeGroup> buildGradeGroups(List<Grade> grades, List<Grade> ungraded) {
+        Map<String, GroupedGradesAdapter.GradeGroup> grouped = buildGradeGroupMap(grades);
+        for (Grade row : ungraded) {
+            String subject = GradesTextUtils.extractBaseSubject(row.subjectName);
+            GroupedGradesAdapter.GradeGroup group = new GroupedGradesAdapter.GradeGroup(subject);
+            group.ungraded = true;
+            grouped.putIfAbsent(subject, group);
+        }
+        return finishGradeGroups(grouped);
+    }
+
+    private List<GroupedGradesAdapter.GradeGroup> finishGradeGroups(
+            Map<String, GroupedGradesAdapter.GradeGroup> grouped) {
         List<GroupedGradesAdapter.GradeGroup> result = new ArrayList<>();
         for (GroupedGradesAdapter.GradeGroup group : grouped.values()) {
             finalizeGradeGroup(group);
-            if (!group.others.isEmpty() || group.finalGrade != null || group.emptyFromPlanFilter) {
+            if (!group.others.isEmpty() || group.finalGrade != null || group.ungraded) {
                 result.add(group);
             }
         }
         return result;
     }
 
-    private void addVisiblePlanFilterPlaceholders(
-            Map<String, GroupedGradesAdapter.GradeGroup> grouped,
+    private List<Grade> buildUngradedRows(List<Grade> grades,
             List<PlanRepository.SubjectFilterItem> hiddenItems) {
-        if (grouped == null || planFilterItems.isEmpty()) {
-            return;
+        Set<String> gradedCourseIds = new HashSet<>();
+        Set<String> coveredSubjects = new HashSet<>();
+        for (Grade grade : grades) {
+            gradedCourseIds.add(grade.courseId);
+            coveredSubjects.add(gradeSubjectKey(grade.subjectName));
         }
-
-        Set<String> hiddenKeys = new HashSet<>();
-        if (hiddenItems != null) {
-            for (PlanRepository.SubjectFilterItem item : hiddenItems) {
-                if (item != null && item.filterKey != null && !item.filterKey.isEmpty()) {
-                    hiddenKeys.add(item.filterKey);
-                }
+        List<Grade> rows = new ArrayList<>();
+        for (Map.Entry<String, String> course : currentCourses.entrySet()) {
+            String subject = gradeSubjectKey(course.getValue());
+            if (subject.isEmpty() || gradedCourseIds.contains(course.getKey()) || coveredSubjects.contains(subject)) continue;
+            Grade row = new Grade();
+            row.subjectName = course.getValue();
+            row.courseId = course.getKey();
+            if (!isGradeHiddenByPlanFilter(row, hiddenItems)) {
+                coveredSubjects.add(subject);
+                rows.add(row);
             }
         }
-
-        Set<String> existingSubjects = new HashSet<>();
-        for (String subject : grouped.keySet()) {
-            String normalized = PlanSubjectFilterHelper.normalizeFilterString(subject);
-            if (!normalized.isEmpty()) {
-                existingSubjects.add(normalized);
-            }
-        }
-
         for (PlanRepository.SubjectFilterItem item : planFilterItems) {
-            if (item == null || item.filterKey == null || item.filterKey.isEmpty()) {
-                continue;
+            if (item == null || hiddenItems.contains(item)) continue;
+            String subject = gradeSubjectKey(item.label);
+            if (!subject.isEmpty() && coveredSubjects.add(subject)) {
+                Grade row = new Grade();
+                row.subjectName = item.label;
+                rows.add(row);
             }
-            if (hiddenKeys.contains(item.filterKey)) {
-                continue;
-            }
-
-            String subject = GradesTextUtils.clean(item.label);
-            if (subject.isEmpty()) {
-                continue;
-            }
-            String normalized = PlanSubjectFilterHelper.normalizeFilterString(subject);
-            if (normalized.isEmpty() || existingSubjects.contains(normalized)) {
-                continue;
-            }
-
-            GroupedGradesAdapter.GradeGroup group = new GroupedGradesAdapter.GradeGroup(subject);
-            group.emptyFromPlanFilter = true;
-            grouped.put(subject, group);
-            existingSubjects.add(normalized);
         }
+        return rows;
+    }
+
+    private String gradeSubjectKey(String subject) {
+        return PlanSubjectFilterHelper.normalizeFilterString(GradesTextUtils.extractBaseSubject(subject));
     }
 
     private Map<String, GroupedGradesAdapter.GradeGroup> buildGradeGroupMap(List<Grade> source) {
@@ -711,10 +414,6 @@ public class GradesTabFragment extends ZutnikTabFragment {
         group.finalMissing = hasFinal && !finalHasValue;
     }
 
-    private List<Grade> filterGradesForDisplay(List<Grade> source) {
-        return filterGradesForDisplay(source, getHiddenPlanFilterItems());
-    }
-
     private List<Grade> filterGradesForDisplay(
             List<Grade> source,
             List<PlanRepository.SubjectFilterItem> hiddenItems) {
@@ -749,53 +448,97 @@ public class GradesTabFragment extends ZutnikTabFragment {
     }
 
     private void applyGradesView() {
-        if (listGrades == null || flatAdapter == null || groupedAdapter == null) {
-            return;
-        }
-        List<Grade> displayGrades = GradesCorrectionHelper.collapseCorrectedGrades(currentGradesRaw);
+        if (listGrades == null || gradeSections == null) return;
+        List<PlanRepository.SubjectFilterItem> hiddenItems = getHiddenPlanFilterItems();
+        List<Grade> grades = filterGradesForDisplay(
+                GradesCorrectionHelper.collapseCorrectedGrades(currentGradesRaw), hiddenItems);
+        List<Grade> ungraded = buildUngradedRows(grades, hiddenItems);
+        RecyclerView.Adapter<?> activeAdapter;
         if (groupingEnabled) {
-            List<GroupedGradesAdapter.GradeGroup> groups = buildGradeGroups(displayGrades);
+            List<GroupedGradesAdapter.GradeGroup> groups = buildGradeGroups(grades, ungraded);
             groupedAdapter.setGroups(groups);
-            if (listGrades.getAdapter() != groupedAdapter) {
-                listGrades.setAdapter(groupedAdapter);
-            }
-            showEmptyState(groups.isEmpty());
+            currentSectionEmpty = groups.isEmpty();
+            activeAdapter = groupedAdapter;
         } else {
-            List<Grade> filteredGrades = filterGradesForDisplay(displayGrades, getHiddenPlanFilterItems());
-            flatAdapter.setGrades(filteredGrades);
-            if (listGrades.getAdapter() != flatAdapter) {
-                listGrades.setAdapter(flatAdapter);
-            } else {
-                flatAdapter.notifyDataSetChanged();
-            }
-            showEmptyState(filteredGrades.isEmpty());
+            grades.addAll(ungraded);
+            flatAdapter.setGrades(grades);
+            currentSectionEmpty = grades.isEmpty();
+            activeAdapter = flatAdapter;
         }
+        if (activeAdapter != visibleCurrentAdapter) {
+            gradeSections.removeAdapter(visibleCurrentAdapter);
+            gradeSections.addAdapter(0, activeAdapter);
+            visibleCurrentAdapter = activeAdapter;
+        }
+        updatePreviousSection();
+        showEmptyState(currentSectionEmpty);
     }
 
-    private void loadPlanFilterItemsAsync(boolean forceRefresh) {
-        if (currentPlanFilterFuture != null) {
-            currentPlanFilterFuture.cancel(true);
-        }
-        Context appContext = requireContext().getApplicationContext();
-        currentPlanFilterFuture = executor.submit(() -> {
-            List<PlanRepository.SubjectFilterItem> loaded = Collections.emptyList();
-            try {
-                loaded = PlanSubjectFilterHelper.loadAllFilterItems(appContext, forceRefresh);
-            } catch (Exception ignored) {
-                loaded = Collections.emptyList();
+    private void updatePreviousSection() {
+        List<Grade> archive = previousExpanded && previousGrades != null
+                ? GradesCorrectionHelper.collapseCorrectedGrades(previousGrades) : Collections.emptyList();
+        RecyclerView.Adapter<?> adapter = null;
+        if (!archive.isEmpty()) {
+            if (groupingEnabled) {
+                previousGroupedAdapter.setGroups(finishGradeGroups(buildGradeGroupMap(archive)));
+                adapter = previousGroupedAdapter;
+            } else {
+                previousFlatAdapter.setGrades(archive);
+                adapter = previousFlatAdapter;
             }
-            final List<PlanRepository.SubjectFilterItem> finalLoaded = loaded;
-            handler.post(() -> {
-                if (!isAdded()) {
-                    return;
-                }
-                planFilterItems.clear();
-                if (finalLoaded != null && !finalLoaded.isEmpty()) {
-                    planFilterItems.addAll(finalLoaded);
-                }
-                applyGradesView();
+        }
+        if (adapter != visiblePreviousAdapter) {
+            if (visiblePreviousAdapter != null) gradeSections.removeAdapter(visiblePreviousAdapter);
+            if (adapter != null) gradeSections.addAdapter(adapter);
+            visiblePreviousAdapter = adapter;
+        }
+        previousSection.setVisible(hasPreviousSection());
+    }
+
+    private boolean hasPreviousSection() {
+        return previousTermId != null && (previousGrades == null || !previousGrades.isEmpty());
+    }
+
+    private final class PreviousSemesterAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        private boolean visible;
+
+        void setVisible(boolean show) {
+            if (show == visible) {
+                if (visible) notifyItemChanged(0);
+                return;
+            }
+            visible = show;
+            if (show) notifyItemInserted(0);
+            else notifyItemRemoved(0);
+        }
+
+        @NonNull
+        @Override
+        public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            View row = LayoutInflater.from(parent.getContext()).inflate(R.layout.grades_previous_semester, parent, false);
+            return new RecyclerView.ViewHolder(row) { };
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+            TextView currentEmpty = holder.itemView.findViewById(R.id.gradesCurrentEmpty);
+            currentEmpty.setText(gradesUnavailable ? R.string.grades_current_unavailable : R.string.grades_empty_state);
+            currentEmpty.setVisibility(currentSectionEmpty ? View.VISIBLE : View.GONE);
+            TextView button = holder.itemView.findViewById(R.id.btnPreviousSemesterGrades);
+            button.setText(previousExpanded ? R.string.grades_hide_previous : R.string.grades_show_previous);
+            button.setOnClickListener(v -> {
+                previousExpanded = !previousExpanded;
+                updatePreviousSection();
+                markCurrentGradesAsSeenIfVisible();
             });
-        });
+            TextView empty = holder.itemView.findViewById(R.id.gradesPreviousEmpty);
+            empty.setVisibility(previousExpanded && previousGrades == null ? View.VISIBLE : View.GONE);
+        }
+
+        @Override
+        public int getItemCount() {
+            return visible ? 1 : 0;
+        }
     }
 
     private boolean isFinalGrade(Grade g) {
@@ -812,276 +555,81 @@ public class GradesTabFragment extends ZutnikTabFragment {
         return false;
     }
 
-    private Semester activeGradesCacheScope() {
-        Semester scope = new Semester();
-        scope.listaSemestrowId = ACTIVE_GRADES_CACHE_SEMESTER_ID;
-        scope.nrSemestru = "";
-        scope.rokAkademicki = "";
-        scope.status = "Aktywny";
-        return scope;
+    private void reloadCurrentGrades(boolean forceNetwork) {
+        if (listGrades == null) return;
+        if (currentGradesFuture != null) currentGradesFuture.cancel(true);
+        int requestId = ++gradesRequestId;
+        Context context = requireContext().getApplicationContext();
+        ZutnikSession session = ZutnikSession.getInstance(context);
+        String userId = session.getUserId();
+        showLoading(true);
+        currentGradesFuture = executor.submit(() -> {
+            GradesRepository repository = new GradesRepository();
+            GradesRepository.SemesterGrades cached = repository.readSemesterGrades(context);
+            boolean online = NetworkStatusHelper.isNetworkAvailable(context);
+            boolean refresh = online && (forceNetwork || cached == null || !cached.isFresh());
+            if (cached != null && refresh) {
+                handler.post(() -> {
+                    if (isActiveGradesRequest(requestId, session, userId)) {
+                        displaySemesterGrades(cached);
+                    }
+                });
+            }
+            GradesRepository.SemesterGrades result = cached;
+            boolean failed = false;
+            try {
+                if (refresh) {
+                    result = repository.refreshSemesterGrades(context);
+                    if (cached != null && sameTerm(cached.selection.current, result.selection.current)) {
+                        markNewGrades(cached.current, result.current);
+                    }
+                }
+            } catch (Exception ignored) {
+                failed = true;
+            }
+            GradesRepository.SemesterGrades loaded = result;
+            boolean failedRefresh = failed;
+            handler.post(() -> {
+                if (!isActiveGradesRequest(requestId, session, userId)) return;
+                showLoading(false);
+                displaySemesterGrades(loaded);
+                if (failedRefresh && loaded != null && loaded.fetchedAt > 0) {
+                    Toast.makeText(requireContext(), forceNetwork ? R.string.grades_refresh_network_failed_using_cache
+                            : R.string.grades_load_network_failed_using_cache, Toast.LENGTH_LONG).show();
+                }
+            });
+        });
     }
 
-    private void showCachedCurrentGradesIfAvailable() {
-        Study activeStudy = getActiveStudySnapshot();
-        String expectedStudyId = activeStudy != null ? normalizeStudyId(activeStudy.przynaleznoscId) : null;
-        if (expectedStudyId == null) {
-            return;
-        }
-        showCachedGradesIfAvailable(expectedStudyId, activeGradesCacheScope(), true);
+    private boolean isActiveGradesRequest(int requestId, ZutnikSession session, String userId) {
+        return requestId == gradesRequestId && listGrades != null && isAdded()
+                && session == ZutnikSession.getInstance() && java.util.Objects.equals(userId, session.getUserId());
     }
 
-    private boolean showCachedGradesIfAvailable(String studyId, Semester scope, boolean ignoreTtl) {
-        List<Grade> cached = loadGradesFromCache(studyId, scope, ignoreTtl);
-        if (cached == null) {
-            return false;
-        }
+    private static boolean sameTerm(GradeSemester first, GradeSemester second) {
+        return first != null && second != null && first.id.equals(second.id);
+    }
 
+    private void displaySemesterGrades(GradesRepository.SemesterGrades grades) {
+        GradeSemester current = grades != null ? grades.selection.current : null;
+        GradeSemester previous = grades != null ? grades.selection.previous : null;
+        String termId = previous != null ? previous.id : null;
+        if (!java.util.Objects.equals(termId, previousTermId)) previousExpanded = false;
+        previousTermId = termId;
+        previousGrades = grades != null ? grades.previous : null;
+        gradesUnavailable = grades == null || grades.current == null;
         currentGradesRaw.clear();
-        currentGradesRaw.addAll(cached);
+        if (grades != null && grades.current != null) currentGradesRaw.addAll(grades.current);
+        currentCourses = grades != null && grades.currentCourses != null
+                ? grades.currentCourses : Collections.emptyMap();
+        planFilterItems.clear();
+        if (current != null && ZutnikSession.getInstance().isUsosLogin()) {
+            planFilterItems.addAll(new PlanRepository(requireContext()).loadCachedSubjectsForGradeSemester(current));
+        }
         applyGradesView();
         markCurrentGradesAsSeenIfVisible();
         updateSummaryCards();
-        updateGradesDataFreshness(false);
-        if (planFilterItems.isEmpty()) {
-            loadPlanFilterItemsAsync(false);
-        }
-        return true;
-    }
-
-    private void reloadCurrentGrades(boolean forceNetwork) {
-        int expectedStudyIndex = ZutnikSession.getInstance().getActiveStudyIndex();
-        Study activeStudy = getActiveStudySnapshot();
-        String expectedStudyId = activeStudy != null ? normalizeStudyId(activeStudy.przynaleznoscId) : null;
-        if (expectedStudyId == null) {
-            showEmptyState(true);
-            return;
-        }
-
-        Semester cacheScope = activeGradesCacheScope();
-        if (!forceNetwork) {
-            if (showCachedGradesIfAvailable(expectedStudyId, cacheScope, false)) {
-                return;
-            }
-        }
-
-        if (currentGradesFuture != null) {
-            currentGradesFuture.cancel(true);
-        }
-        boolean showingCached = showCachedGradesIfAvailable(expectedStudyId, cacheScope, true);
-        if (!forceNetwork) {
-            NetworkRefreshPolicy.Decision decision = NetworkRefreshPolicy.evaluate(
-                    requireContext(),
-                    NetworkRefreshPolicy.Module.GRADES,
-                    NetworkRefreshPolicy.Mode.SCREEN_AUTO,
-                    null,
-                    0L);
-            if (!decision.allowNetwork) {
-                showEmptyState(!showingCached);
-                updateGradesDataFreshness(false);
-                return;
-            }
-        }
-        executeLoadCurrentGradesTask(expectedStudyIndex, expectedStudyId, cacheScope, forceNetwork, showingCached);
-    }
-
-    private void executeLoadCurrentGradesTask(
-            int expectedStudyIndex,
-            String expectedStudyId,
-            Semester cacheScope,
-            boolean forceNetwork,
-            boolean keepExistingWhileLoading) {
-        showLoading(true);
-        if (!keepExistingWhileLoading) {
-            currentGradesRaw.clear();
-            applyGradesView();
-        }
-
-        currentGradesFuture = executor.submit(() -> {
-            List<Grade> grades = null;
-            Exception error = null;
-            List<Grade> previousSnapshot = loadGradesFromCache(expectedStudyId, cacheScope, true);
-            try {
-                GradesRepository repo = new GradesRepository();
-                grades = forceNetwork
-                        ? repo.loadCurrentGradesFromNetwork()
-                        : repo.loadCurrentGrades(NetworkRefreshPolicy.Mode.SCREEN_AUTO);
-                markNewGrades(previousSnapshot, grades);
-            } catch (Exception e) {
-                error = e;
-            }
-
-            final List<Grade> finalGrades = grades;
-            final Exception finalError = error;
-            handler.post(() -> {
-                showLoading(false);
-                if (!isExpectedStudyContext(expectedStudyIndex, expectedStudyId)) {
-                    return;
-                }
-
-                if (finalError != null) {
-                    List<Grade> cached = loadGradesFromCache(expectedStudyId, cacheScope, true);
-                    if (cached != null) {
-                        currentGradesRaw.clear();
-                        currentGradesRaw.addAll(cached);
-                        applyGradesView();
-                        markCurrentGradesAsSeenIfVisible();
-                        updateSummaryCards();
-                        updateGradesDataFreshness(false);
-
-                        int msgId = forceNetwork
-                                ? R.string.grades_refresh_network_failed_using_cache
-                                : R.string.grades_load_network_failed_using_cache;
-                        Toast.makeText(requireContext(), msgId, Toast.LENGTH_LONG).show();
-                        return;
-                    }
-
-                    String message = friendlyUsosErrorMessage(finalError);
-                    String normalizedMessage = message.toLowerCase(Locale.ROOT);
-                    boolean isDnsError = message.contains("Unable to resolve host");
-                    boolean isOffline = !NetworkStatusHelper.isNetworkAvailable(requireContext());
-                    boolean isInterruption = finalError instanceof java.io.InterruptedIOException
-                            || normalizedMessage.contains("interrupted");
-                    if (!(isOffline || isDnsError || isInterruption)) {
-                        Toast.makeText(
-                                requireContext(),
-                                getString(R.string.grades_error_loading_grades, message),
-                                Toast.LENGTH_LONG).show();
-                    }
-                    showEmptyState(true);
-                    updateGradesDataFreshness(false);
-                    return;
-                }
-
-                currentGradesRaw.clear();
-                if (finalGrades != null) {
-                    currentGradesRaw.addAll(finalGrades);
-                    saveGradesToCache(expectedStudyId, cacheScope, finalGrades);
-                }
-                applyGradesView();
-                markCurrentGradesAsSeenIfVisible();
-                updateSummaryCards();
-                updateGradesDataFreshness(true);
-                if (planFilterItems.isEmpty()) {
-                    loadPlanFilterItemsAsync(forceNetwork);
-                }
-            });
-        });
-    }
-
-    private void reloadGrades(Semester semester, boolean forceNetwork) {
-        if (semester == null) {
-            return;
-        }
-        int expectedStudyIndex = ZutnikSession.getInstance().getActiveStudyIndex();
-        Study activeStudy = getActiveStudySnapshot();
-        String expectedStudyId = activeStudy != null ? normalizeStudyId(activeStudy.przynaleznoscId) : null;
-        if (expectedStudyId == null) {
-            return;
-        }
-
-        // 1) Normal mode (no force) - try cache first. If it is fresh -> do NOT hit the
-        // network.
-        if (!forceNetwork) {
-            if (showCachedGradesIfAvailable(expectedStudyId, semester, false)) {
-                // Fresh cache -> skip network request
-                return;
-            }
-        }
-
-        // 2) Force mode (button) or missing cache -> fetch from network in background
-        if (currentGradesFuture != null) {
-            currentGradesFuture.cancel(true);
-        }
-
-        boolean showingCached = showCachedGradesIfAvailable(expectedStudyId, semester, true);
-        executeLoadGradesTask(expectedStudyIndex, expectedStudyId, semester, forceNetwork, showingCached);
-    }
-
-    private void executeLoadGradesTask(
-            int expectedStudyIndex,
-            String expectedStudyId,
-            Semester semester,
-        boolean forceNetwork,
-        boolean keepExistingWhileLoading) {
-        showLoading(true);
-        // Keep cached grades on screen while the network refresh runs.
-        if (!keepExistingWhileLoading) {
-            currentGradesRaw.clear();
-            applyGradesView();
-        }
-        currentGradesFuture = executor.submit(() -> {
-            List<Grade> grades = null;
-            Exception error = null;
-            try {
-                GradesRepository repo = new GradesRepository();
-                grades = repo.loadGradesForSemester(semester);
-            } catch (Exception e) {
-                error = e;
-            }
-
-            final List<Grade> finalGrades = grades;
-            final Exception finalError = error;
-
-            handler.post(() -> {
-                showLoading(false);
-                if (!isExpectedStudyContext(expectedStudyIndex, expectedStudyId)) {
-                    return;
-                }
-
-                if (finalError != null) {
-                    // On error, try using cache even if it is expired
-                    List<Grade> cached = loadGradesFromCache(expectedStudyId, semester, true);
-                    if (cached != null) {
-                        currentGradesRaw.clear();
-                        currentGradesRaw.addAll(cached);
-                        applyGradesView();
-                        updateSummaryCards();
-                        updateGradesDataFreshness(false);
-
-                        int msgId = forceNetwork
-                                ? R.string.grades_refresh_network_failed_using_cache
-                                : R.string.grades_load_network_failed_using_cache;
-
-                        Toast.makeText(
-                                requireContext(),
-                                msgId,
-                                Toast.LENGTH_LONG).show();
-                        return;
-                    }
-
-                    android.util.Log.e("ZUTnik-GRADES", "Failed to load grades for semester", finalError);
-                    String message = friendlyUsosErrorMessage(finalError);
-                    String normalizedMessage = message.toLowerCase(Locale.ROOT);
-                    boolean isDnsError = message.contains("Unable to resolve host");
-                    boolean isOffline = !NetworkStatusHelper.isNetworkAvailable(requireContext());
-                    boolean isInterruption = finalError instanceof java.io.InterruptedIOException
-                            || normalizedMessage.contains("interrupted");
-
-                    if (isOffline || isDnsError || isInterruption) {
-                        android.util.Log.d("GradesTabFragment", "Suppressed toast error: " + message);
-                    } else {
-                        Toast.makeText(
-                                requireContext(),
-                                getString(R.string.grades_error_loading_grades, message),
-                                Toast.LENGTH_LONG).show();
-                    }
-                    showEmptyState(true);
-                    updateGradesDataFreshness(false);
-                    return;
-                }
-                currentGradesRaw.clear();
-                if (finalGrades != null) {
-                    currentGradesRaw.addAll(finalGrades);
-                    saveGradesToCache(expectedStudyId, semester, finalGrades);
-                }
-                applyGradesView();
-                updateSummaryCards();
-                updateGradesDataFreshness(true);
-                if (planFilterItems.isEmpty()) {
-                    loadPlanFilterItemsAsync(forceNetwork);
-                }
-            });
-        });
+        updateGradesDataFreshness(grades != null ? grades.fetchedAt : 0L);
     }
 
     private void markNewGrades(List<Grade> previous, List<Grade> current) {
@@ -1111,10 +659,10 @@ public class GradesTabFragment extends ZutnikTabFragment {
     }
 
     private void markCurrentGradesAsSeenIfVisible() {
-        if (!isTabCurrentlyVisible() || currentGradesRaw.isEmpty()) {
-            return;
-        }
-        NotificationSyncManager.markGradesAsSeen(requireContext(), currentGradesRaw);
+        if (!isTabCurrentlyVisible()) return;
+        List<Grade> visible = new ArrayList<>(currentGradesRaw);
+        if (previousExpanded && previousGrades != null) visible.addAll(previousGrades);
+        if (!visible.isEmpty()) NotificationSyncManager.markGradesAsSeen(requireContext(), visible);
     }
 
     private String buildGradeStableKey(Grade grade) {
@@ -1229,44 +777,16 @@ public class GradesTabFragment extends ZutnikTabFragment {
         }
     }
 
-    private String buildGradesLastSyncKey(Study study) {
-        if (study == null || study.przynaleznoscId == null) {
-            return null;
-        }
-        ZutnikSession s = ZutnikSession.getInstance();
-        String userId = s.getUserId();
-        if (userId == null) {
-            userId = "unknown";
-        }
-        return KEY_GRADES_LAST_NETWORK_TS_PREFIX + userId + "_" + study.przynaleznoscId;
-    }
-
-    private void updateGradesDataFreshness(boolean fetchedFromNetwork) {
-        Study activeStudy = getActiveStudySnapshot();
-        String lastSyncKey = buildGradesLastSyncKey(activeStudy);
-        SharedPreferences cachePrefs = getGradesCachePrefs();
+    private void updateGradesDataFreshness(long fetchedAt) {
         long now = System.currentTimeMillis();
-
-        if (fetchedFromNetwork && lastSyncKey != null) {
-            cachePrefs.edit().putLong(lastSyncKey, now).apply();
-            updateGradesDataFreshnessText(getString(R.string.data_status_online_now));
-            return;
-        }
-
-        long lastNetworkTs = lastSyncKey != null ? cachePrefs.getLong(lastSyncKey, 0L) : 0L;
-        if (lastNetworkTs > 0L) {
-            if ((now - lastNetworkTs) < DateUtils.MINUTE_IN_MILLIS) {
-                updateGradesDataFreshnessText(getString(R.string.data_status_online_now));
-                return;
-            }
-            CharSequence rel = DateUtils.getRelativeTimeSpanString(
-                    lastNetworkTs,
-                    now,
-                    DateUtils.MINUTE_IN_MILLIS,
-                    DateUtils.FORMAT_ABBREV_RELATIVE);
-            updateGradesDataFreshnessText(getString(R.string.data_status_cache_since, rel));
-        } else {
+        if (fetchedAt <= 0L) {
             updateGradesDataFreshnessText(getString(R.string.data_status_cache));
+        } else if (now - fetchedAt < DateUtils.MINUTE_IN_MILLIS) {
+            updateGradesDataFreshnessText(getString(R.string.data_status_online_now));
+        } else {
+            CharSequence rel = DateUtils.getRelativeTimeSpanString(fetchedAt, now,
+                    DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE);
+            updateGradesDataFreshnessText(getString(R.string.data_status_cache_since, rel));
         }
     }
 
@@ -1304,16 +824,11 @@ public class GradesTabFragment extends ZutnikTabFragment {
 
     private void refreshCreditSummaryForActiveStudyAsync(boolean forceNetwork) {
         final Study activeStudy = getActiveStudySnapshot();
-        final int expectedStudyIndex = ZutnikSession.getInstance().getActiveStudyIndex();
-
-        if (activeStudy == null || activeStudy.przynaleznoscId == null) {
-            setEctsSummary(null, null);
-            setCreditSummaryLoading(false);
-            return;
-        }
-
-        final String expectedStudyId = normalizeStudyId(activeStudy.przynaleznoscId);
-        GradesRepository.CreditSummary cached = loadCreditSummaryFromCache(activeStudy);
+        final ZutnikSession session = ZutnikSession.getInstance();
+        final String userId = session.getUserId();
+        final int expectedStudyIndex = session.getActiveStudyIndex();
+        final String expectedStudyId = activeStudy != null ? normalizeStudyId(activeStudy.przynaleznoscId) : null;
+        GradesRepository.CreditSummary cached = activeStudy == null ? null : loadCreditSummaryFromCache(activeStudy);
         if (cached != null) {
             setEctsSummary(cached);
             if (!forceNetwork) {
@@ -1321,8 +836,9 @@ public class GradesTabFragment extends ZutnikTabFragment {
                 return;
             }
         } else {
-            setEctsSummary((GradesRepository.CreditSummary) null);
+            setEctsSummary(null);
         }
+        if (!session.isDemoLogin() && !NetworkStatusHelper.isNetworkAvailable(requireContext())) return;
 
         if (currentCreditSummaryFuture != null) {
             currentCreditSummaryFuture.cancel(true);
@@ -1343,20 +859,17 @@ public class GradesTabFragment extends ZutnikTabFragment {
                     return;
                 }
                 setCreditSummaryLoading(false);
-                if (!isExpectedStudyContext(expectedStudyIndex, expectedStudyId)) {
+                if (session != ZutnikSession.getInstance() || !java.util.Objects.equals(userId, session.getUserId())
+                        || (expectedStudyId != null && !isExpectedStudyContext(expectedStudyIndex, expectedStudyId))) {
                     return;
                 }
                 if (finalSummary == null) {
                     return;
                 }
                 setEctsSummary(finalSummary);
-                saveCreditSummaryToCache(activeStudy, finalSummary);
+                saveCreditSummaryToCache(getActiveStudySnapshot(), finalSummary);
             });
         });
-    }
-
-    private void setEctsSummary(Double programmeUsed, Double overallUsed) {
-        setEctsSummary(new GradesRepository.CreditSummary("", programmeUsed, overallUsed));
     }
 
     private void setEctsSummary(GradesRepository.CreditSummary summary) {
@@ -1446,11 +959,6 @@ public class GradesTabFragment extends ZutnikTabFragment {
         return String.format(Locale.getDefault(), "%.1f", value);
     }
 
-    // Grades cache
-    private SharedPreferences getGradesCachePrefs() {
-        return requireContext().getSharedPreferences(GRADES_CACHE_PREFS_NAME, Context.MODE_PRIVATE);
-    }
-
     private String normalizeStudyId(String rawId) {
         if (rawId == null) {
             return null;
@@ -1480,215 +988,6 @@ public class GradesTabFragment extends ZutnikTabFragment {
         return ZutnikSession.getInstance().getActiveStudy();
     }
 
-    private String buildCacheKey(String studyId, Semester semester) {
-        ZutnikSession s = ZutnikSession.getInstance();
-        String userId = s.getUserId();
-        if (userId == null) {
-            userId = "unknown";
-        }
-        String safeStudyId = (studyId != null && !studyId.trim().isEmpty()) ? studyId.trim() : "no_study";
-        String semId = semester != null ? semester.listaSemestrowId : null;
-        if (semId == null) {
-            semId = "no_sem";
-        }
-        return userId + "_" + safeStudyId + "_" + semId;
-    }
-
-    private void saveGradesToCache(String studyId, Semester semester, List<Grade> grades) {
-        if (semester == null || grades == null) {
-            return;
-        }
-
-        try {
-            JSONArray arr = new JSONArray();
-            for (Grade g : grades) {
-                JSONObject o = new JSONObject();
-                o.put("subjectName", g.subjectName);
-                o.put("courseId", g.courseId);
-                o.put("grade", g.grade);
-                o.put("weight", g.weight);
-                o.put("gradeType", g.gradeType);
-                o.put("type", g.type);
-                o.put("gradeDescription", g.gradeDescription);
-                o.put("passes", g.passes);
-                o.put("teacher", g.teacher);
-                o.put("date", g.date);
-                o.put("comment", g.comment);
-                o.put("countsIntoAverage", g.countsIntoAverage);
-                o.put("examId", g.examId);
-                o.put("examSessionNumber", g.examSessionNumber);
-                o.put("dateModified", g.dateModified);
-                o.put("dateAcquisition", g.dateAcquisition);
-                o.put("modificationAuthor", g.modificationAuthor);
-                o.put("decimalValue", g.decimalValue);
-                o.put("gradeTypeId", g.gradeTypeId);
-                arr.put(o);
-            }
-
-            JSONObject wrapper = new JSONObject();
-            wrapper.put("timestamp", System.currentTimeMillis());
-            wrapper.put("grades", arr);
-
-            String key = buildCacheKey(studyId, semester);
-            SecureLocalData.putString(
-                    requireContext(), getGradesCachePrefs(), key, wrapper.toString());
-        } catch (JSONException e) {
-            // Ignore - cache is optional
-        }
-    }
-
-    /**
-     * @param ignoreTtl if true - ignore normal TTL (used as fallback on network
-     *                  error).
-     */
-    private List<Grade> loadGradesFromCache(String studyId, Semester semester, boolean ignoreTtl) {
-        if (semester == null) {
-            return null;
-        }
-
-        String key = buildCacheKey(studyId, semester);
-        SharedPreferences prefs = getGradesCachePrefs();
-        String json = SecureLocalData.readString(requireContext(), prefs, key, null);
-        if (json == null) {
-            return null;
-        }
-
-        try {
-            JSONObject wrapper = new JSONObject(json);
-            long ts = wrapper.optLong("timestamp", 0L);
-            long now = System.currentTimeMillis();
-
-            if (!ignoreTtl && ts > 0 && (now - ts) > GRADES_CACHE_TTL_MS) {
-                // If offline, we can ignore TTL to show old data instead of error
-                if (NetworkStatusHelper.isNetworkAvailable(requireContext())) {
-                    // Cache expired and we are online -> return null to force refresh
-                    return null;
-                }
-            }
-
-            JSONArray arr = wrapper.optJSONArray("grades");
-            if (arr == null) {
-                return null;
-            }
-
-            List<Grade> result = new ArrayList<>();
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.getJSONObject(i);
-                Grade g = new Grade();
-                g.subjectName = o.optString("subjectName", "");
-                g.courseId = o.optString("courseId", "");
-                g.grade = o.optString("grade", "");
-                g.weight = o.optDouble("weight", 0.0);
-                g.gradeType = o.optString("gradeType", "");
-                g.type = o.optString("type", "");
-                g.gradeDescription = o.optString("gradeDescription", "");
-                g.passes = o.optBoolean("passes", false);
-                g.teacher = o.optString("teacher", "");
-                g.date = o.optString("date", "");
-                g.comment = o.optString("comment", "");
-                g.countsIntoAverage = o.optBoolean("countsIntoAverage", false);
-                g.examId = o.optString("examId", "");
-                g.examSessionNumber = o.optInt("examSessionNumber", 0);
-                g.dateModified = o.optString("dateModified", "");
-                g.dateAcquisition = o.optString("dateAcquisition", "");
-                g.modificationAuthor = o.optString("modificationAuthor", "");
-                g.decimalValue = o.optString("decimalValue", "");
-                g.gradeTypeId = o.optInt("gradeTypeId", 0);
-                result.add(g);
-            }
-
-            return result;
-        } catch (JSONException e) {
-            return null;
-        }
-    }
-
-    // Semesters cache
-    private static final String PREFS_GRADES_SEMESTERS_CACHE = "grades_semesters_cache";
-
-    private void saveSemestersToCache(Study study, List<Semester> list) {
-        if (study == null || list == null || study.przynaleznoscId == null)
-            return;
-
-        ZutnikSession s = ZutnikSession.getInstance();
-        String userId = s.getUserId();
-        if (userId == null)
-            userId = "unknown";
-
-        String key = userId + "_" + study.przynaleznoscId;
-
-        try {
-            JSONArray arr = new JSONArray();
-            for (Semester sem : list) {
-                JSONObject o = new JSONObject();
-                o.put("id", sem.listaSemestrowId);
-                o.put("nr", sem.nrSemestru);
-                o.put("pora", sem.pora);
-                o.put("rok", sem.rokAkademicki);
-                o.put("stat", sem.status);
-                arr.put(o);
-            }
-
-            JSONObject wrapper = new JSONObject();
-            wrapper.put("ts", System.currentTimeMillis());
-            wrapper.put("data", arr);
-
-            SecureLocalData.putString(
-                    requireContext(),
-                    requireContext().getSharedPreferences(PREFS_GRADES_SEMESTERS_CACHE, Context.MODE_PRIVATE),
-                    key,
-                    wrapper.toString());
-
-        } catch (JSONException ignored) {
-        }
-    }
-
-    private List<Semester> loadSemestersFromCache(Study study) {
-        if (study == null || study.przynaleznoscId == null)
-            return null;
-
-        ZutnikSession s = ZutnikSession.getInstance();
-        String userId = s.getUserId();
-        if (userId == null)
-            userId = "unknown";
-
-        String key = userId + "_" + study.przynaleznoscId;
-        SharedPreferences prefs = requireContext().getSharedPreferences(PREFS_GRADES_SEMESTERS_CACHE, Context.MODE_PRIVATE);
-
-        String json = SecureLocalData.readString(requireContext(), prefs, key, null);
-        if (json == null)
-            return null;
-
-        try {
-            JSONObject wrapper = new JSONObject(json);
-            long ts = wrapper.optLong("ts", 0L);
-            if ((System.currentTimeMillis() - ts) > SEMESTERS_CACHE_TTL_MS) {
-                if (NetworkStatusHelper.isNetworkAvailable(requireContext())) {
-                    return null;
-                }
-            }
-
-            JSONArray arr = wrapper.optJSONArray("data");
-            if (arr == null)
-                return null;
-
-            List<Semester> list = new ArrayList<>();
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.getJSONObject(i);
-                Semester sem = new Semester();
-                sem.listaSemestrowId = o.optString("id");
-                sem.nrSemestru = o.optString("nr");
-                sem.pora = o.optString("pora");
-                sem.rokAkademicki = o.optString("rok");
-                sem.status = o.optString("stat");
-                list.add(sem);
-            }
-            return list;
-        } catch (JSONException e) {
-            return null;
-        }
-    }
-
     // UI helpers
     private void showLoading(boolean loading) {
         gradesDataLoading = loading;
@@ -1696,7 +995,7 @@ public class GradesTabFragment extends ZutnikTabFragment {
         if (gradesProgress == null) {
             return;
         }
-        boolean coldLoad = loading && currentGradesRaw.isEmpty();
+        boolean coldLoad = loading && currentGradesRaw.isEmpty() && !hasPreviousSection();
         if (coldLoad) {
             gradesProgress.setVisibility(View.VISIBLE);
             LoadingMotionController.startSkeleton(gradesProgress);
@@ -1727,15 +1026,12 @@ public class GradesTabFragment extends ZutnikTabFragment {
                 refreshing);
     }
 
-    private String friendlyUsosErrorMessage(Exception error) {
-        String raw = error != null && error.getMessage() != null ? error.getMessage() : "";
-        return UsosApi.friendlyErrorMessage(raw);
-    }
-
     private void showEmptyState(boolean empty) {
-        boolean showEmpty = empty && !gradesDataLoading;
-        boolean coldLoad = gradesDataLoading && currentGradesRaw.isEmpty();
+        boolean hasPrevious = hasPreviousSection();
+        boolean coldLoad = gradesDataLoading && currentGradesRaw.isEmpty() && !hasPrevious;
+        boolean showEmpty = empty && !coldLoad && !hasPrevious;
         if (tvEmpty != null) {
+            tvEmpty.setText(gradesUnavailable ? R.string.grades_current_unavailable : R.string.grades_empty_state);
             tvEmpty.setVisibility(showEmpty ? View.VISIBLE : View.GONE);
         }
         if (listGrades != null) {

@@ -356,6 +356,8 @@ public class UsosLoginWebActivity extends PhoneAwareActivity {
                 ZutnikSession session = ZutnikSession.getInstance(UsosLoginWebActivity.this);
                 session.updateUsosUser(userId, username, at.token, at.tokenSecret, photoUrl, studentNumber);
                 session.saveToPreferences(UsosLoginWebActivity.this);
+                androidx.core.app.NotificationManagerCompat.from(this)
+                        .cancel(BackgroundSyncWorker.NOTIF_ID_SESSION_EXPIRED);
 
                 Log.d(TAG, "USOS login OK: " + username + " (" + userId + ")");
 

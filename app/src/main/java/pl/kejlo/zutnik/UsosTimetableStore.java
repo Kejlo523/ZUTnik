@@ -31,11 +31,13 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ExecutorService;
@@ -191,6 +193,10 @@ public final class UsosTimetableStore {
             boolean allowNetwork, boolean forceRefresh, boolean partialAllowed, PlanDebug debug)
             throws IOException, JSONException {
         validateRange(start, end);
+        State initial = snapshot();
+        if (end.isBefore(archiveBoundary(initial.catalog, LocalDate.now()))) {
+            return cachedRange(initial, start, end);
+        }
         boolean reserved = forceRefresh && allowNetwork;
         if (reserved && !reserveManualRefresh()) {
             return cachedRange(snapshot(), start, end);
@@ -308,6 +314,7 @@ public final class UsosTimetableStore {
 
     /** Foreground opt-in only. Cache-only loads never call this method. */
     public void startSync(LocalDate anchor, boolean forceRefresh) {
+        if (anchor != null && isArchivedRange(anchor)) return;
         if (forceRefresh && !reserveManualRefresh()) return;
         startSync(anchor == null ? LocalDate.now() : anchor, forceRefresh, snapshot().version, null, null);
     }
@@ -387,9 +394,11 @@ public final class UsosTimetableStore {
         final boolean full;
         synchronized (stateLock) { full = fullRefreshInFlight; }
         try {
-            syncWeek(monday(anchor), force, baseline);
-            syncWeek(monday(anchor).plusWeeks(1), force, baseline);
-            refreshWidgetsIfChanged();
+            if (!full) {
+                syncWeek(monday(anchor), force, baseline);
+                syncWeek(monday(anchor).plusWeeks(1), force, baseline);
+                refreshWidgetsIfChanged();
+            }
             try {
                 ensureCatalog(force, baseline, null);
             } catch (RequestFailure failure) {
@@ -398,9 +407,18 @@ public final class UsosTimetableStore {
             }
             completeStep();
             checkContinuation();
+            if (full) {
+                syncWeek(monday(anchor), force, baseline);
+                syncWeek(monday(anchor).plusWeeks(1), force, baseline);
+            }
             Catalog catalog = snapshot().catalog;
-            List<Term> terms = catalog == null ? Collections.emptyList()
-                    : full ? catalog.terms : upcomingTerms(catalog, anchor);
+            List<Term> terms = new ArrayList<>();
+            LocalDate archiveBoundary = archiveBoundary(catalog, LocalDate.now());
+            if (catalog != null) {
+                for (Term term : full ? catalog.terms : upcomingTerms(catalog, anchor)) {
+                    if (!term.start.isBefore(archiveBoundary)) terms.add(term);
+                }
+            }
             int groupCount = 0;
             for (Term term : terms) groupCount += term.groups.size();
             synchronized (stateLock) {
@@ -421,7 +439,7 @@ public final class UsosTimetableStore {
                 }
             }
             if (full && catalog != null) {
-                // Include exams and one-off activities across every available semester.
+                // Include exams and one-off activities in the current and upcoming semesters.
                 java.util.Set<LocalDate> weeks = new java.util.TreeSet<>();
                 for (Term term : terms) {
                     if (term.groups.isEmpty()) continue;
@@ -597,18 +615,36 @@ public final class UsosTimetableStore {
         if (!isCurrent() || authFailed || accessToken.isEmpty() || accessSecret.isEmpty()) return false;
         State snapshot = snapshot();
         long now = System.currentTimeMillis();
-        for (LocalDate week = monday(start); !week.isAfter(end); week = week.plusWeeks(1)) {
-            Week record = snapshot.weeks.get(week);
+        for (LocalDate date = start; !date.isAfter(end); date = date.plusDays(1)) {
+            LocalDate week = monday(date);
+            Week latest = snapshot.weeks.get(week);
+            Week record = latest == null ? null : latest.covering(date);
             Retry failed = snapshot.retries.get(weekKey(week));
             if (record == null || !"usos".equals(record.source)
                     || !fresh(record.timestamp, weekTtl(week, record), now)
-                    || (failed != null && failed.failedAt >= record.timestamp)) return false;
+                    || (record == latest && failed != null && failed.failedAt >= record.timestamp)) return false;
         }
         return isCurrent();
     }
 
     public boolean isRangeCached(LocalDate start, LocalDate end) {
         return getRangeTimestamp(start, end) > 0L;
+    }
+
+    boolean isArchivedRange(LocalDate end) {
+        return isCurrent() && end.isBefore(archiveBoundary(snapshot().catalog, LocalDate.now()));
+    }
+
+    Map<LocalDate, List<PlanEventRaw>> loadNotificationRange(LocalDate start, LocalDate end, PlanDebug debug)
+            throws IOException, JSONException {
+        if (NetworkStatusHelper.isNetworkAvailable(context) && !isArchivedRange(end)) {
+            ensureCatalog(false, snapshot().version, debug);
+        }
+        return loadRange(start, end, true, false, false, debug);
+    }
+
+    static boolean isAuthenticationFailure(Exception failure) {
+        return failure instanceof RequestFailure && ((RequestFailure) failure).httpCode == 401;
     }
 
     /** Explicit export also needs weekly exams/other activities, not only full class-group schedules. */
@@ -643,7 +679,8 @@ public final class UsosTimetableStore {
         long oldest = Long.MAX_VALUE;
         for (LocalDate date = start; !date.isAfter(end); date = date.plusDays(1)) {
             Week week = snapshot.weeks.get(monday(date));
-            long covered = week == null ? 0L : week.timestamp;
+            Week record = week == null ? null : week.covering(date);
+            long covered = record == null ? 0L : record.timestamp;
             if (covered == 0L && snapshot.catalog != null) {
                 // A successful complete participant catalog also confirms dates with no relevant groups.
                 covered = snapshot.catalog.timestamp;
@@ -676,6 +713,17 @@ public final class UsosTimetableStore {
         return isCurrent() ? Collections.unmodifiableList(result) : Collections.emptyList();
     }
 
+    List<GradeSemester> getCachedClassSemesters() {
+        List<GradeSemester> result = new ArrayList<>();
+        Catalog catalog = snapshot().catalog;
+        if (catalog != null) {
+            for (Term term : catalog.terms) {
+                if (!term.groups.isEmpty()) result.add(new GradeSemester(term.id, term.start, term.finish));
+            }
+        }
+        return isCurrent() ? result : Collections.emptyList();
+    }
+
     /** Actual inclusive academic term bounds, or null when the cached catalog has no matching term. */
     public LocalDate[] getCachedTermRange(LocalDate anchor) {
         Objects.requireNonNull(anchor, "anchor");
@@ -699,24 +747,28 @@ public final class UsosTimetableStore {
         try {
             checkCurrent();
             State snapshot = snapshot();
+            LocalDate from = laterDate(week, archiveBoundary(snapshot.catalog, LocalDate.now()));
+            LocalDate endExclusive = week.plusWeeks(1);
+            if (!from.isBefore(endExclusive)) return;
             Week existing = snapshot.weeks.get(week);
+            boolean missingStart = existing != null && from.isBefore(existing.start);
             long now = System.currentTimeMillis();
-            if (existing != null && existing.version > baseline) return;
+            if (existing != null && existing.version > baseline && !missingStart) return;
             if (backedOff(snapshot, "student", now) || backedOff(snapshot, "network", now)) {
                 setError("retry_later");
                 return;
             }
             long ttl = weekTtl(week, existing);
             boolean invalidated = existing != null && failedAfter(snapshot, weekKey(week), existing.timestamp);
-            if (!mayFetch(existing == null ? 0L : existing.timestamp, ttl, force,
+            if (!mayFetch(existing == null || missingStart ? 0L : existing.timestamp, ttl, force,
                     "week:" + week, invalidated)) return;
             Map<String, String> params = new LinkedHashMap<>();
-            params.put("start", week.toString());
-            params.put("days", "7");
+            params.put("start", from.toString());
+            params.put("days", Long.toString(ChronoUnit.DAYS.between(from, endExclusive)));
             params.put("fields", ACTIVITY_FIELDS);
             try {
                 JSONArray activities = requestArray(STUDENT, params, debug);
-                publishWeek(week, canonical(activities), "usos", 0L);
+                publishWeek(week, from, canonical(activities), "usos", 0L);
             } catch (RequestFailure failure) {
                 recordFailure("student", weekKey(week), failure);
                 if (failure.stop) throw failure;
@@ -724,12 +776,12 @@ public final class UsosTimetableStore {
                         && failure.httpCode != 401 && failure.httpCode != 403 && failure.httpCode != 429
                         && !studentNumber.isEmpty()
                         && (existing == null || !"usos".equals(existing.source))
-                        && getRangeTimestamp(week, week.plusDays(6)) == 0L
+                        && getRangeTimestamp(from, week.plusDays(6)) == 0L
                         && (existing == null || existing.legacyRetryAt <= now)
                         && !backedOff(snapshot(), "legacy", now)) {
                     try {
-                        JSONArray legacy = requestLegacy(week, debug);
-                        publishWeek(week, canonical(legacy), "legacy", System.currentTimeMillis() + LEGACY_RETRY);
+                        JSONArray legacy = requestLegacy(from, endExclusive, debug);
+                        publishWeek(week, from, canonical(legacy), "legacy", System.currentTimeMillis() + LEGACY_RETRY);
                         return;
                     } catch (RequestFailure legacyFailure) {
                         recordFailure("legacy", null, legacyFailure);
@@ -775,8 +827,9 @@ public final class UsosTimetableStore {
                     throw transportFailure(failure);
                 }
                 checkCurrent();
-                String json = canonical(response);
-                Catalog parsed = parseCatalog(json, System.currentTimeMillis(), 0L);
+                Catalog parsed = parseCatalog(canonical(response), System.currentTimeMillis(), 0L);
+                if (existing != null) parsed = restoreArchivedTerms(response, parsed, existing);
+                String json = parsed.json;
                 recordDebug(debug, PARTICIPANT, parsed.groupCount());
                 synchronized (stateLock) {
                     checkCurrent();
@@ -809,6 +862,7 @@ public final class UsosTimetableStore {
         try {
             checkCurrent();
             State snapshot = snapshot();
+            if (term.start.isBefore(archiveBoundary(snapshot.catalog, LocalDate.now()))) return;
             Activities existing = snapshot.groups.get(group.key);
             String retryKey = "group:" + group.key;
             long now = System.currentTimeMillis();
@@ -817,8 +871,7 @@ public final class UsosTimetableStore {
                 setError("retry_later");
                 return;
             }
-            long ttl = term.finish.isBefore(LocalDate.now()) ? Long.MAX_VALUE : GROUP_TTL;
-            if (!mayFetch(existing == null ? 0L : existing.timestamp, ttl, force, retryKey, false)) return;
+            if (!mayFetch(existing == null ? 0L : existing.timestamp, GROUP_TTL, force, retryKey, false)) return;
             Map<String, String> params = new LinkedHashMap<>();
             params.put("unit_id", group.unitId);
             params.put("group_number", group.number);
@@ -893,12 +946,13 @@ public final class UsosTimetableStore {
         return response;
     }
 
-    private JSONArray requestLegacy(LocalDate week, PlanDebug debug) throws RequestFailure, JSONException {
+    private JSONArray requestLegacy(LocalDate start, LocalDate endExclusive, PlanDebug debug)
+            throws RequestFailure, JSONException {
         paceRequest();
         HttpUrl url = Objects.requireNonNull(HttpUrl.parse("https://plan.zut.edu.pl/schedule_student.php"))
                 .newBuilder().addQueryParameter("number", studentNumber)
-                .addQueryParameter("start", week.toString())
-                .addQueryParameter("end", week.plusDays(7).toString()).build();
+                .addQueryParameter("start", start.toString())
+                .addQueryParameter("end", endExclusive.toString()).build();
         Request request = new Request.Builder().url(url)
                 .header("User-Agent", ZutnikNetwork.getBrowserUserAgent()).get().build();
         try (Response response = ZutnikNetwork.getClient().newCall(request).execute()) {
@@ -918,15 +972,19 @@ public final class UsosTimetableStore {
         }
     }
 
-    private void publishWeek(LocalDate week, String json, String source, long legacyRetryAt)
+    private void publishWeek(LocalDate week, LocalDate start, String json, String source, long legacyRetryAt)
             throws RequestFailure {
         synchronized (stateLock) {
             checkCurrent();
             long version = state.version + 1L;
             Map<LocalDate, Week> weeks = new HashMap<>(state.weeks);
-            Week previous = weeks.put(week,
-                    new Week(json, System.currentTimeMillis(), version, source, legacyRetryAt));
-            boolean changed = previous == null || !previous.json.equals(json) || !previous.source.equals(source);
+            Week previous = weeks.get(week);
+            // A week may straddle two semesters. Keep any earlier days from the previous snapshot.
+            Week archive = previous == null ? null : previous.covering(start.minusDays(1));
+            weeks.put(week, new Week(json, System.currentTimeMillis(), version, source, legacyRetryAt,
+                    start, archive));
+            boolean changed = previous == null || !previous.json.equals(json) || !previous.source.equals(source)
+                    || !previous.start.equals(start);
             Map<String, Retry> retries = new HashMap<>(state.retries);
             if ("usos".equals(source)) {
                 retries.remove("student");
@@ -995,26 +1053,29 @@ public final class UsosTimetableStore {
                     for (PlanEventRaw event : UsosTimetableMapper.parseActivities(
                             new JSONArray(activities.json), new JSONObject(group.json))) {
                         LocalDate date = eventDate(event);
-                        if (date == null || snapshot.weeks.containsKey(monday(date))) continue;
+                        if (date == null) continue;
+                        Week week = snapshot.weeks.get(monday(date));
+                        if (week != null && week.covering(date) != null) continue;
                         addEvent(unique, event, start, end);
                     }
                 }
             }
         }
         boolean legacyUsed = false;
+        LocalDate boundary = archiveBoundary(snapshot.catalog, LocalDate.now());
         for (LocalDate week = monday(start); !week.isAfter(end); week = week.plusWeeks(1)) {
-            Week cached = snapshot.weeks.get(week);
-            if (cached == null) continue;
-            List<PlanEventRaw> events;
-            if ("legacy".equals(cached.source)) {
-                events = parseLegacy(new JSONArray(cached.json));
-                legacyUsed = true;
-            } else {
-                events = parseStudent(new JSONArray(cached.json), metadata);
-            }
-            for (PlanEventRaw event : events) {
-                LocalDate date = eventDate(event);
-                if (date != null && monday(date).equals(week)) addEvent(unique, event, start, end);
+            LocalDate coveredUntil = week.plusDays(6);
+            for (Week cached = snapshot.weeks.get(week); cached != null; cached = cached.archive) {
+                LocalDate from = laterDate(start, cached.start);
+                LocalDate to = coveredUntil.isBefore(end) ? coveredUntil : end;
+                if (!from.isAfter(to)) {
+                    boolean legacy = "legacy".equals(cached.source);
+                    List<PlanEventRaw> events = legacy ? parseLegacy(new JSONArray(cached.json))
+                            : parseStudent(new JSONArray(cached.json), metadata);
+                    for (PlanEventRaw event : events) addEvent(unique, event, from, to);
+                    legacyUsed |= legacy && !to.isBefore(boundary);
+                }
+                coveredUntil = cached.start.minusDays(1);
             }
         }
         TreeMap<LocalDate, List<PlanEventRaw>> byDate = new TreeMap<>();
@@ -1174,6 +1235,39 @@ public final class UsosTimetableStore {
         return new Catalog(json, timestamp, version, terms);
     }
 
+    private static Catalog restoreArchivedTerms(JSONObject response, Catalog fetched, Catalog cached)
+            throws JSONException {
+        LocalDate boundary = archiveBoundary(fetched, LocalDate.now());
+        Set<String> archivedIds = new HashSet<>();
+        for (Term term : cached.terms) {
+            if (term.start.isBefore(boundary)) archivedIds.add(term.id);
+        }
+        for (Term term : fetched.terms) {
+            if (!term.start.isBefore(boundary)) archivedIds.remove(term.id);
+        }
+        if (archivedIds.isEmpty()) return fetched;
+
+        JSONArray terms = new JSONArray();
+        JSONArray fetchedTerms = response.getJSONArray("terms");
+        for (int i = 0; i < fetchedTerms.length(); i++) {
+            JSONObject term = fetchedTerms.getJSONObject(i);
+            if (!archivedIds.contains(term.getString("id"))) terms.put(term);
+        }
+        JSONObject previous = new JSONObject(cached.json);
+        JSONArray previousTerms = previous.getJSONArray("terms");
+        JSONObject previousGroups = previous.getJSONObject("groups");
+        JSONObject groups = response.getJSONObject("groups");
+        for (int i = 0; i < previousTerms.length(); i++) {
+            JSONObject term = previousTerms.getJSONObject(i);
+            String id = term.getString("id");
+            if (!archivedIds.contains(id)) continue;
+            terms.put(term);
+            groups.put(id, previousGroups.opt(id));
+        }
+        response.put("terms", terms);
+        return parseCatalog(canonical(response), fetched.timestamp, fetched.version);
+    }
+
     private static List<Term> matchingTerms(Catalog catalog, LocalDate start, LocalDate end) {
         List<Term> result = new ArrayList<>();
         for (Term term : catalog.terms) {
@@ -1184,6 +1278,25 @@ public final class UsosTimetableStore {
 
     private static List<Term> upcomingTerms(Catalog catalog, LocalDate anchor) {
         return matchingTerms(catalog, anchor, anchor.plusDays(14));
+    }
+
+    private static LocalDate archiveBoundary(Catalog catalog, LocalDate today) {
+        LocalDate fallback = PlanSyncPolicy.defaultSemesterStart(today);
+        LocalDate currentStart = null;
+        if (catalog != null) {
+            for (Term term : catalog.terms) {
+                if (term.contains(today) && (currentStart == null || term.start.isAfter(currentStart))) {
+                    currentStart = term.start;
+                } else if (term.finish.isBefore(today) && !term.finish.isBefore(fallback)) {
+                    fallback = term.finish.plusDays(1);
+                }
+            }
+        }
+        return currentStart != null ? currentStart : fallback;
+    }
+
+    private static LocalDate laterDate(LocalDate first, LocalDate second) {
+        return first.isAfter(second) ? first : second;
     }
 
     private static long completeTermTimestamp(State snapshot, Term term) {
@@ -1201,21 +1314,24 @@ public final class UsosTimetableStore {
         if (backedOff(snapshot, "network", now)) return false;
         if (!backedOff(snapshot, "student", now)) {
             for (int i = 0; i < 2; i++) {
-                Week week = snapshot.weeks.get(monday(anchor).plusWeeks(i));
-                long ttl = weekTtl(monday(anchor).plusWeeks(i), week);
-                if (week == null || !fresh(week.timestamp, ttl, now)
-                        || failedAfter(snapshot, weekKey(monday(anchor).plusWeeks(i)), week.timestamp)) return true;
+                LocalDate monday = monday(anchor).plusWeeks(i);
+                Week week = snapshot.weeks.get(monday);
+                long ttl = weekTtl(monday, week);
+                if (week == null || laterDate(monday, archiveBoundary(snapshot.catalog, anchor)).isBefore(week.start)
+                        || !fresh(week.timestamp, ttl, now)
+                        || failedAfter(snapshot, weekKey(monday), week.timestamp)) return true;
             }
         }
         if (!backedOff(snapshot, "catalog", now)
                 && (snapshot.catalog == null || !fresh(snapshot.catalog.timestamp, CATALOG_TTL, now))) return true;
         if (snapshot.catalog != null) {
+            LocalDate boundary = archiveBoundary(snapshot.catalog, anchor);
             for (Term term : upcomingTerms(snapshot.catalog, anchor)) {
+                if (term.start.isBefore(boundary)) continue;
                 for (Group group : term.groups) {
                     if (backedOff(snapshot, "group:" + group.key, now)) continue;
                     Activities activities = snapshot.groups.get(group.key);
-                    if (activities == null || (!term.finish.isBefore(LocalDate.now())
-                            && !fresh(activities.timestamp, GROUP_TTL, now))) return true;
+                    if (activities == null || !fresh(activities.timestamp, GROUP_TTL, now)) return true;
                 }
             }
         }
@@ -1224,7 +1340,8 @@ public final class UsosTimetableStore {
 
     private static boolean hasRangeWork(State snapshot, RangeRequest request) {
         long now = System.currentTimeMillis();
-        if (backedOff(snapshot, "network", now)) return false;
+        if (backedOff(snapshot, "network", now)
+                || request.end.isBefore(archiveBoundary(snapshot.catalog, LocalDate.now()))) return false;
         if (supportsStudentWeeks(request)) {
             for (LocalDate week = monday(request.start); !week.isAfter(request.end); week = week.plusWeeks(1)) {
                 if (weekNeedsWork(snapshot, week, request, now)) return true;
@@ -1249,11 +1366,12 @@ public final class UsosTimetableStore {
     }
 
     private static boolean groupNeedsWork(State snapshot, Term term, Group group, RangeRequest request, long now) {
-        if (backedOff(snapshot, "group:" + group.key, now)) return false;
+        if (term.start.isBefore(archiveBoundary(snapshot.catalog, LocalDate.now()))
+                || backedOff(snapshot, "group:" + group.key, now)) return false;
         Activities activities = snapshot.groups.get(group.key);
         if (activities != null && activities.version > request.baseline) return false;
-        return activities == null || (request.force && !supportsStudentWeeks(request)) || (!term.finish.isBefore(LocalDate.now())
-                && !fresh(activities.timestamp, GROUP_TTL, now));
+        return activities == null || (request.force && !supportsStudentWeeks(request))
+                || !fresh(activities.timestamp, GROUP_TTL, now);
     }
 
     private static boolean supportsStudentWeeks(RangeRequest request) {
@@ -1261,8 +1379,10 @@ public final class UsosTimetableStore {
     }
 
     private static boolean weekNeedsWork(State snapshot, LocalDate week, RangeRequest request, long now) {
-        if (backedOff(snapshot, "student", now)) return false;
+        LocalDate from = laterDate(week, archiveBoundary(snapshot.catalog, LocalDate.now()));
+        if (week.plusDays(6).isBefore(from) || backedOff(snapshot, "student", now)) return false;
         Week activities = snapshot.weeks.get(week);
+        if (activities != null && from.isBefore(activities.start)) return true;
         if (activities != null && activities.version > request.baseline) return false;
         if (activities == null || request.force || failedAfter(snapshot, weekKey(week), activities.timestamp)) return true;
         long ttl = weekTtl(week, activities);
@@ -1309,12 +1429,7 @@ public final class UsosTimetableStore {
                 String key = weekKeys.next();
                 LocalDate date = LocalDate.parse(key);
                 if (!date.equals(monday(date))) throw new JSONException("invalid_cache");
-                JSONObject record = weeksJson.getJSONObject(key);
-                long timestamp = positiveTimestamp(record);
-                String source = record.getString("source");
-                if (!"usos".equals(source) && !"legacy".equals(source)) throw new JSONException("invalid_cache");
-                weeks.put(date, new Week(canonical(record.getJSONArray("events")), timestamp, 0L,
-                        source, record.optLong("legacy_retry_at", 0L)));
+                weeks.put(date, readWeek(weeksJson.getJSONObject(key), date, date.plusWeeks(1)));
             }
             Catalog catalog = null;
             JSONObject catalogJson = root.optJSONObject("catalog");
@@ -1354,6 +1469,26 @@ public final class UsosTimetableStore {
         }
     }
 
+    private static Week readWeek(JSONObject record, LocalDate monday, LocalDate endExclusive)
+            throws JSONException {
+        LocalDate start = LocalDate.parse(record.optString("start", monday.toString()));
+        if (start.isBefore(monday) || !start.isBefore(endExclusive)) throw new JSONException("invalid_cache");
+        String source = record.getString("source");
+        if (!"usos".equals(source) && !"legacy".equals(source)) throw new JSONException("invalid_cache");
+        JSONObject archived = record.optJSONObject("archive");
+        return new Week(canonical(record.getJSONArray("events")), positiveTimestamp(record), 0L,
+                source, record.optLong("legacy_retry_at", 0L), start,
+                archived == null ? null : readWeek(archived, monday, start));
+    }
+
+    private static JSONObject writeWeek(Week week) throws JSONException {
+        JSONObject record = new JSONObject().put("timestamp", week.timestamp)
+                .put("events", new JSONArray(week.json)).put("source", week.source)
+                .put("legacy_retry_at", week.legacyRetryAt).put("start", week.start.toString());
+        if (week.archive != null) record.put("archive", writeWeek(week.archive));
+        return record;
+    }
+
     private void persistSnapshot() {
         State snapshot = snapshot();
         try {
@@ -1365,13 +1500,7 @@ public final class UsosTimetableStore {
             root.put("full_success_at", snapshot.fullRefreshAt);
             JSONObject weeks = new JSONObject();
             for (Map.Entry<LocalDate, Week> entry : snapshot.weeks.entrySet()) {
-                Week week = entry.getValue();
-                JSONObject record = new JSONObject();
-                record.put("timestamp", week.timestamp);
-                record.put("events", new JSONArray(week.json));
-                record.put("source", week.source);
-                record.put("legacy_retry_at", week.legacyRetryAt);
-                weeks.put(entry.getKey().toString(), record);
+                weeks.put(entry.getKey().toString(), writeWeek(entry.getValue()));
             }
             root.put("weeks", weeks);
             if (snapshot.catalog != null) {
@@ -1727,11 +1856,23 @@ public final class UsosTimetableStore {
     private static final class Week extends Activities {
         final String source;
         final long legacyRetryAt;
+        final LocalDate start;
+        final Week archive;
 
-        Week(String json, long timestamp, long version, String source, long legacyRetryAt) {
+        Week(String json, long timestamp, long version, String source, long legacyRetryAt,
+                LocalDate start, Week archive) {
             super(json, timestamp, version);
             this.source = source;
             this.legacyRetryAt = legacyRetryAt;
+            this.start = start;
+            this.archive = archive;
+        }
+
+        Week covering(LocalDate date) {
+            for (Week record = this; record != null; record = record.archive) {
+                if (!date.isBefore(record.start)) return record;
+            }
+            return null;
         }
     }
 

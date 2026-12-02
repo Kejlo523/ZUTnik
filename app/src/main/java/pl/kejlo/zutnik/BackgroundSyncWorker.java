@@ -31,7 +31,8 @@ import java.util.Set;
 public class BackgroundSyncWorker extends Worker {
 
     private static final String TAG = "ZUTnik-BgSync";
-    public static final String INPUT_BOOTSTRAP_PREFETCH = "input_bootstrap_prefetch";
+    private static final java.util.concurrent.locks.ReentrantLock SYNC_LOCK =
+            new java.util.concurrent.locks.ReentrantLock();
 
     private static final String PREFS_BG = "zutnik_background_sync_cache";
     private static final String PREFS_PLAN = "zutnik_plan";
@@ -47,10 +48,12 @@ public class BackgroundSyncWorker extends Worker {
     private static final String KEY_LAST_GRADES_ALERT_TS = "grades_last_alert_ts_v1";
     private static final String KEY_LAST_PLAN_ALERT_HASH = "plan_last_alert_hash_v1";
     private static final String KEY_LAST_PLAN_ALERT_TS = "plan_last_alert_ts_v1";
+    private static final String KEY_EXPIRED_TOKEN = "notification_expired_token";
 
     private static final int NOTIF_ID_PLAN = 9102;
     private static final int NOTIF_ID_FINANCE_DUE = 9103;
     private static final int NOTIF_ID_FINANCE_BOOKED = 9104;
+    static final int NOTIF_ID_SESSION_EXPIRED = 9105;
     private static final String NOTIFICATION_GROUP_GRADES = "zutnik.notifications.grades";
     private static final String NOTIFICATION_GROUP_PLAN = "zutnik.notifications.plan";
     private static final String NOTIFICATION_GROUP_FINANCE = "zutnik.notifications.finance";
@@ -73,95 +76,67 @@ public class BackgroundSyncWorker extends Worker {
         Context context = getApplicationContext();
         ZutnikSession.initializeFromPreferences(context);
 
+        if (!SYNC_LOCK.tryLock()) return Result.retry();
         try {
-            if (!canRunChecks(context)) {
-                return Result.success();
-            }
-
+            if (!canRunChecks(context)) return Result.success();
             String scope = NotificationSyncManager.buildCurrentSyncScope(context);
-
-            if (getInputData().getBoolean(INPUT_BOOTSTRAP_PREFETCH, false)) {
-                NetworkRefreshPolicy.Decision decision = NetworkRefreshPolicy.evaluate(
-                        context,
-                        NetworkRefreshPolicy.Module.PLAN,
-                        NetworkRefreshPolicy.Mode.BACKGROUND,
-                        scope,
-                        0L);
-                if (decision.allowNetwork) {
-                    NetworkRefreshPolicy.recordAttempt(
-                            context,
-                            NetworkRefreshPolicy.Module.PLAN,
-                            NetworkRefreshPolicy.Mode.BACKGROUND,
-                            scope);
-                    if (runBootstrapPrefetch(context)) {
-                        NetworkRefreshPolicy.recordSuccess(context, NetworkRefreshPolicy.Module.PLAN, scope);
-                    }
-                }
-            }
-
-            if (NotificationSyncManager.isGradesEnabled(context)) {
-                NetworkRefreshPolicy.Decision decision = NetworkRefreshPolicy.evaluate(
-                        context,
-                        NetworkRefreshPolicy.Module.GRADES,
-                        NetworkRefreshPolicy.Mode.BACKGROUND,
-                        scope,
-                        0L);
-                if (decision.allowNetwork) {
-                    NetworkRefreshPolicy.recordAttempt(
-                            context,
-                            NetworkRefreshPolicy.Module.GRADES,
-                            NetworkRefreshPolicy.Mode.BACKGROUND,
-                            scope);
-                    checkGrades(context);
-                    NetworkRefreshPolicy.recordSuccess(context, NetworkRefreshPolicy.Module.GRADES, scope);
-                }
-            }
-
+            String token = ZutnikSession.getInstance().getUsosAccessToken();
+            List<NetworkRefreshPolicy.Module> modules = new ArrayList<>();
+            if (NotificationSyncManager.isGradesEnabled(context)) modules.add(NetworkRefreshPolicy.Module.GRADES);
             if (NotificationSyncManager.isPlanEnabled(context) && NotificationSyncManager.isAnyPlanCategoryEnabled(context)) {
-                NetworkRefreshPolicy.Decision decision = NetworkRefreshPolicy.evaluate(
-                        context,
-                        NetworkRefreshPolicy.Module.PLAN,
-                        NetworkRefreshPolicy.Mode.BACKGROUND,
-                        scope,
-                        0L);
-                if (decision.allowNetwork) {
-                    NetworkRefreshPolicy.recordAttempt(
-                            context,
-                            NetworkRefreshPolicy.Module.PLAN,
-                            NetworkRefreshPolicy.Mode.BACKGROUND,
-                            scope);
-                    checkPlanChanges(context);
-                    NetworkRefreshPolicy.recordSuccess(context, NetworkRefreshPolicy.Module.PLAN, scope);
-                }
+                modules.add(NetworkRefreshPolicy.Module.PLAN);
+            }
+            if (NotificationSyncManager.isFinanceEnabled(context) && NotificationSyncManager.isAnyFinanceCategoryEnabled(context)) {
+                modules.add(NetworkRefreshPolicy.Module.FINANCE);
             }
 
-            if (NotificationSyncManager.isFinanceEnabled(context)
-                    && NotificationSyncManager.isAnyFinanceCategoryEnabled(context)) {
-                NetworkRefreshPolicy.Decision decision = NetworkRefreshPolicy.evaluate(
-                        context,
-                        NetworkRefreshPolicy.Module.FINANCE,
-                        NetworkRefreshPolicy.Mode.BACKGROUND,
-                        scope,
-                        0L,
-                        resolveFinanceBackgroundIntervalMs(context));
-                if (decision.allowNetwork) {
-                    NetworkRefreshPolicy.recordAttempt(
-                            context,
-                            NetworkRefreshPolicy.Module.FINANCE,
-                            NetworkRefreshPolicy.Mode.BACKGROUND,
-                            scope);
-                    checkFinanceChanges(context);
-                    NetworkRefreshPolicy.recordSuccess(context, NetworkRefreshPolicy.Module.FINANCE, scope);
+            boolean retry = false;
+            for (NetworkRefreshPolicy.Module module : modules) {
+                if (isStopped() || !isSameSession(context, scope, token)) break;
+                NetworkRefreshPolicy.Decision decision = module == NetworkRefreshPolicy.Module.FINANCE
+                        ? NetworkRefreshPolicy.evaluate(context, module, NetworkRefreshPolicy.Mode.BACKGROUND,
+                                scope, 0L, resolveFinanceBackgroundIntervalMs(context))
+                        : NetworkRefreshPolicy.evaluate(context, module, NetworkRefreshPolicy.Mode.BACKGROUND, scope, 0L);
+                if (!decision.allowNetwork) continue;
+                try {
+                    switch (module) {
+                        case GRADES:
+                            checkGrades(context, scope, token);
+                            break;
+                        case PLAN:
+                            if (!checkPlanChanges(context, scope, token)) continue;
+                            break;
+                        case FINANCE:
+                            checkFinanceChanges(context, scope, token);
+                            break;
+                        default:
+                            throw new IllegalStateException("Unsupported notification module");
+                    }
+                    if (isSameSession(context, scope, token)) NetworkRefreshPolicy.recordSuccess(context, module, scope);
+                } catch (Exception failure) {
+                    boolean auth = UsosTimetableStore.isAuthenticationFailure(failure)
+                            || failure instanceof UsosApi.HttpException && ((UsosApi.HttpException) failure).statusCode == 401;
+                    if (auth && token != null && isSameSession(context, scope, token)) {
+                        notifySessionExpired(context, scope, token);
+                        return Result.success();
+                    }
+                    if (failure instanceof UsosApi.HttpException && ((UsosApi.HttpException) failure).statusCode == 429) {
+                        NetworkRefreshPolicy.recordAttempt(context, module, NetworkRefreshPolicy.Mode.BACKGROUND, scope);
+                    } else {
+                        retry = true;
+                    }
+                    Log.w(TAG, "Could not check " + module + " (" + failure.getClass().getSimpleName() + ")");
                 }
             }
-            return Result.success();
-        } catch (IOException io) {
-            Log.w(TAG, "Network/API error during background check", io);
-            return Result.retry();
-        } catch (Exception e) {
-            Log.e(TAG, "Background sync failed", e);
-            return Result.success();
+            return retry ? Result.retry() : Result.success();
+        } finally {
+            SYNC_LOCK.unlock();
         }
+    }
+
+    private boolean isSameSession(Context context, String scope, String token) {
+        return scope.equals(NotificationSyncManager.buildCurrentSyncScope(context))
+                && java.util.Objects.equals(token, ZutnikSession.getInstance().getUsosAccessToken());
     }
 
     private boolean canRunChecks(Context context) {
@@ -179,7 +154,7 @@ public class BackgroundSyncWorker extends Worker {
 
     private long resolveFinanceBackgroundIntervalMs(Context context) {
         try {
-            return new FinanceRepository(context).hasCachedOutstandingDueSoon(3)
+            return new FinanceRepository(context).hasCachedOutstandingDueSoon(FinanceNotificationPlanner.DUE_REMINDER_DAYS)
                     ? CachePolicy.BACKGROUND_SYNC_INTERVAL_MS
                     : CachePolicy.FINANCE_TTL_MS;
         } catch (Exception ignored) {
@@ -187,32 +162,17 @@ public class BackgroundSyncWorker extends Worker {
         }
     }
 
-    private boolean runBootstrapPrefetch(Context context) {
-        if (!(NotificationSyncManager.isPlanEnabled(context) && NotificationSyncManager.isAnyPlanCategoryEnabled(context))) {
-            return false;
-        }
-        try {
-            PlanRepository repo = new PlanRepository(context);
-            LocalDate start = LocalDate.now();
-            repo.loadRawPlanRange(start, start.plusDays(13), "notifications");
-            if (!repo.hasVerifiedRange(start, start.plusDays(13))) {
-                return false;
-            }
-            Log.d(TAG, "Bootstrap prefetch: upcoming plan loaded");
-            return true;
-        } catch (Exception e) {
-            Log.w(TAG, "Bootstrap prefetch: plan full-refresh failed", e);
-            return false;
-        }
-    }
-
-    private void checkGrades(Context context) throws IOException, org.json.JSONException {
+    private void checkGrades(Context context, String scope, String token) throws IOException, org.json.JSONException {
         GradesRepository repo = new GradesRepository();
-        List<Grade> grades = repo.loadCurrentGradesFromNetwork();
-        if (grades == null) {
-            grades = Collections.emptyList();
+        List<Grade> grades;
+        if (ZutnikSession.getInstance().isUsosLogin()) {
+            GradesRepository.SemesterGrades snapshot = repo.refreshSemesterGrades(context);
+            grades = new ArrayList<>(snapshot.current);
+            grades.addAll(snapshot.previous);
+        } else {
+            grades = repo.loadCurrentGradesFromNetwork();
         }
-        String scope = NotificationSyncManager.buildCurrentSyncScope(context);
+        if (!isSameSession(context, scope, token)) return;
         SharedPreferences prefs = context.getSharedPreferences(PREFS_BG, Context.MODE_PRIVATE);
         String gradesAlertHashKey = NotificationSyncManager.scopedPrefKey(KEY_LAST_GRADES_ALERT_HASH, scope);
         String gradesAlertTsKey = NotificationSyncManager.scopedPrefKey(KEY_LAST_GRADES_ALERT_TS, scope);
@@ -236,6 +196,41 @@ public class BackgroundSyncWorker extends Worker {
                 rememberAlertSignature(prefs, gradesAlertHashKey, gradesAlertTsKey, signature);
             }
         });
+    }
+
+    static boolean hasExpiredToken(Context context) {
+        String scope = NotificationSyncManager.buildCurrentSyncScope(context);
+        String token = ZutnikSession.getInstance().getUsosAccessToken();
+        return token != null && context.getSharedPreferences(PREFS_BG, Context.MODE_PRIVATE)
+                .getBoolean(expiredTokenKey(scope, token), false);
+    }
+
+    private static String expiredTokenKey(String scope, String token) {
+        return NotificationSyncManager.scopedPrefKey(KEY_EXPIRED_TOKEN, scope + "|" + token);
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private void notifySessionExpired(Context context, String scope, String token) {
+        if (!NotificationSyncManager.hasNotificationPermission(context)) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_BG, Context.MODE_PRIVATE);
+        String key = expiredTokenKey(scope, token);
+        if (prefs.getBoolean(key, false)) return;
+        NotificationSyncManager.ensureChannels(context);
+        Intent login = new Intent(context, LoginActivity.class)
+                .putExtra(LoginActivity.EXTRA_SESSION_EXPIRED, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent action = PendingIntent.getActivity(context, NOTIF_ID_SESSION_EXPIRED, login,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        prefs.edit().putBoolean(key, true).apply();
+        NotificationManagerCompat.from(context).notify(NOTIF_ID_SESSION_EXPIRED,
+                new NotificationCompat.Builder(context, NotificationSyncManager.CHANNEL_AUTH)
+                        .setSmallIcon(R.drawable.ic_info)
+                        .setContentTitle(context.getString(R.string.session_expired_notification_title))
+                        .setContentText(context.getString(R.string.session_expired_notification_text))
+                        .setContentIntent(action)
+                        .setAutoCancel(true)
+                        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                        .build());
     }
 
     private void notifyGrades(Context context, int count, List<String> lines) {
@@ -291,7 +286,7 @@ public class BackgroundSyncWorker extends Worker {
         NotificationManagerCompat.from(context).notify(GradesNotificationStateStore.NOTIFICATION_ID, builder.build());
     }
 
-    private void checkFinanceChanges(Context context) throws Exception {
+    private void checkFinanceChanges(Context context, String scope, String token) throws Exception {
         boolean dueEnabled = NotificationSyncManager.isFinanceDueEnabled(context);
         boolean bookedEnabled = NotificationSyncManager.isFinanceBookedEnabled(context);
         if (!dueEnabled && !bookedEnabled) {
@@ -300,12 +295,12 @@ public class BackgroundSyncWorker extends Worker {
 
         FinanceRepository repository = new FinanceRepository(context);
         FinanceRepository.FinanceSnapshot snapshot = repository.loadPaymentsForActiveStudyFromNetwork();
+        if (!isSameSession(context, scope, token)) return;
         List<FinanceRecord> currentRecords = snapshot != null && snapshot.records != null
                 ? snapshot.records
                 : Collections.emptyList();
 
         SharedPreferences prefs = context.getSharedPreferences(PREFS_BG, Context.MODE_PRIVATE);
-        String scope = NotificationSyncManager.buildCurrentSyncScope(context);
         String financeBaselineReadyKey = NotificationSyncManager.scopedPrefKey(KEY_FINANCE_BASELINE_READY, scope);
         String financeBaselineJsonKey = NotificationSyncManager.scopedPrefKey(KEY_FINANCE_BASELINE_JSON, scope);
         boolean baselineReady = prefs.getBoolean(financeBaselineReadyKey, false);
@@ -444,25 +439,20 @@ public class BackgroundSyncWorker extends Worker {
         NotificationManagerCompat.from(context).notify(NOTIF_ID_FINANCE_BOOKED, builder.build());
     }
 
-    private void checkPlanChanges(Context context) throws IOException, org.json.JSONException {
+    private boolean checkPlanChanges(Context context, String scope, String token) throws IOException, org.json.JSONException {
         boolean movedEnabled = NotificationSyncManager.isPlanMovedEnabled(context);
         boolean cancelledEnabled = NotificationSyncManager.isPlanCancelledEnabled(context);
         boolean addedEnabled = NotificationSyncManager.isPlanAddedEnabled(context);
         boolean removedEnabled = NotificationSyncManager.isPlanRemovedEnabled(context);
         if (!movedEnabled && !cancelledEnabled && !addedEnabled && !removedEnabled) {
-            return;
+            return true;
         }
 
         PlanNotificationDiffEngine.Snapshot current = collectPlanNotificationSnapshot(context);
-        if (current == null) {
-            return;
-        }
+        if (current == null || !isSameSession(context, scope, token)) return false;
 
         SharedPreferences prefs = context.getSharedPreferences(PREFS_BG, Context.MODE_PRIVATE);
-        String scope = NotificationSyncManager.buildCurrentSyncScope(context);
-        if (ZutnikSession.getInstance(context).isUsosLogin()) {
-            scope += "|plan_usos_v1";
-        }
+        scope = NotificationSyncManager.planScope(scope);
         String planBaselineReadyKey = NotificationSyncManager.scopedPrefKey(KEY_PLAN_BASELINE_READY, scope);
         String planBaselineJsonKey = NotificationSyncManager.scopedPrefKey(KEY_PLAN_BASELINE_JSON, scope);
         String planAlertHashKey = NotificationSyncManager.scopedPrefKey(KEY_LAST_PLAN_ALERT_HASH, scope);
@@ -473,15 +463,14 @@ public class BackgroundSyncWorker extends Worker {
         if (!baselineReady) {
             savePlanBaselineSnapshot(prefs, planBaselineJsonKey, current);
             prefs.edit().putBoolean(planBaselineReadyKey, true).apply();
-            return;
+            return true;
         }
 
         PlanNotificationDiffEngine.Diff diff = PlanNotificationDiffEngine.diff(previous, current);
-        int totalChanges = diff.moved.size()
-                + diff.updated.size()
-                + diff.cancelled.size()
-                + diff.removed.size()
-                + diff.added.size();
+        int totalChanges = (movedEnabled ? diff.moved.size() + diff.updated.size() : 0)
+                + (cancelledEnabled ? diff.cancelled.size() : 0)
+                + (removedEnabled ? diff.removed.size() : 0)
+                + (addedEnabled ? diff.added.size() : 0);
 
         if (totalChanges > PLAN_REFRESH_THRESHOLD) {
             markFilterCacheRefreshNeeded(context);
@@ -511,7 +500,7 @@ public class BackgroundSyncWorker extends Worker {
                                 ""));
                 rememberAlertSignature(prefs, planAlertHashKey, planAlertTsKey, signature);
             }
-            return;
+            return true;
         }
 
         List<String> lines = new ArrayList<>();
@@ -529,7 +518,7 @@ public class BackgroundSyncWorker extends Worker {
                 historyEntries.add(buildHistoryRecord(PlanChangeHistoryStore.TYPE_MOVED, move.from, move.to, "", notifiedAt));
             }
         }
-        if (addedEnabled || removedEnabled) {
+        if (movedEnabled) {
             for (PlanNotificationDiffEngine.Update update : diff.updated) {
                 String summary = buildUpdateSummary(context, update.from, update.to);
                 lines.add(context.getString(
@@ -585,6 +574,7 @@ public class BackgroundSyncWorker extends Worker {
                 rememberAlertSignature(prefs, planAlertHashKey, planAlertTsKey, signature);
             }
         }
+        return true;
     }
 
     private void notifyPlanChanges(

@@ -109,9 +109,13 @@
   <string name="finance_label_account">Payment account</string>
   <string name="finance_copy_account">Copy account</string>
   <string name="finance_copy_details">Copy details</string>
+  <string name="finance_payment_qr">QR code in USOSweb</string>
+  <string name="finance_payment_qr_steps">In USOSweb, open For everyone → Payments → Outstanding payments. Select a payment and choose Bank transfer details to display the QR code.</string>
+  <string name="finance_open_usosweb">Open USOSweb</string>
+  <string name="finance_line_overpayment">Overpayment: %1$s</string>
   <string name="finance_copy_account_missing">No account number to copy</string>
   <string name="finance_copy_account_dialog_title">Account number copied</string>
-  <string name="finance_copy_account_dialog_message">Always verify the account number and check it in eDziekanat as well.</string>
+  <string name="finance_copy_account_dialog_message">Check the account number in the bank transfer details in USOSweb before paying.</string>
   <string name="finance_copy_details_success">Payment details copied</string>
   <string name="finance_line_amount">Amount: %1$s</string>
   <string name="finance_line_paid">Paid: %1$s</string>
@@ -339,12 +343,12 @@
   <string name="settings_notifications_finance_label">Finance notifications</string>
   <string name="settings_notifications_finance_desc">Monitor payment due dates and newly booked payments.</string>
   <string name="settings_notifications_finance_categories">Finance categories</string>
-  <string name="settings_notifications_finance_due">Reminder 5 days before the due date</string>
+  <string name="settings_notifications_finance_due">Reminder up to 5 days before the due date</string>
   <string name="settings_notifications_finance_booked">Payment booked</string>
   <string name="settings_notifications_plan_label">Timetable change notifications</string>
   <string name="settings_notifications_plan_desc">Monitor timetable changes up to 2 weeks ahead.</string>
   <string name="settings_notifications_plan_categories">Timetable change categories</string>
-  <string name="settings_notifications_plan_moved">Moved classes</string>
+  <string name="settings_notifications_plan_moved">Changes to class times, rooms or details</string>
   <string name="settings_notifications_plan_cancelled">Cancelled classes</string>
   <string name="settings_notifications_plan_added">New classes</string>
   <string name="settings_notifications_plan_removed">Removed classes</string>
@@ -367,7 +371,7 @@
   <string name="notif_grades_summary">New grades added: %1$d</string>
   <string name="notif_more_items">+%1$d more</string>
   <string name="notif_finance_due_title">Payment due date is approaching</string>
-  <string name="notif_finance_due_summary">Payments due in 5 days: %1$d</string>
+  <string name="notif_finance_due_summary">Payments due within 5 days: %1$d</string>
   <string name="notif_finance_due_line">%1$s: due on %2$s</string>
   <string name="notif_finance_due_line_with_amount">%1$s: due on %2$s (%3$s)</string>
   <string name="notif_finance_booked_title">Payment booked</string>
@@ -616,12 +620,13 @@
   <string name="plan_sync_preparing">Syncing USOS timetable…</string>
   <string name="plan_sync_paused">Sync paused · downloaded data available</string>
   <string name="plan_sync_unavailable">Could not load timetable · try again</string>
+  <string name="plan_sync_archived">Archived timetable · stored on this device</string>
   <string name="plan_sync_fallback">Backup timetable source · USOS unavailable</string>
   <string name="plan_sync_export_incomplete">Your timetable is not fully synced yet. Connect to the network and try again.</string>
     <string name="finance_payment_title">Payment</string>
     <string name="finance_remittance_title">Remittance</string>
     <string name="settings_plan_sync_title">Full timetable sync</string>
-    <string name="settings_plan_sync_desc">Download the entire available timetable again, including classes, exams and dates across all semesters. Available once every 2 hours. Failed attempts can be retried immediately.</string>
+    <string name="settings_plan_sync_desc">Download classes and exams for the current and upcoming semesters again. Older timetables stay on this device. Available once every 2 hours. Failed attempts can be retried immediately.</string>
     <string name="settings_plan_sync_action">Force full sync</string>
     <string name="settings_plan_sync_ready">You can sync the entire timetable.</string>
     <string name="settings_plan_sync_cooldown">Timetable synced. Available again in %1$d min.</string>
@@ -649,4 +654,8 @@
     <string name="finance_label_settlements">Settlement balance</string>
     <string name="finance_line_charge">Charge amount: %1$s</string>
     <string name="finance_line_settlements">Settlement balance: %1$s</string>
+    <string name="grades_show_previous">Show grades from the previous semester</string>
+    <string name="grades_hide_previous">Hide grades from the previous semester</string>
+    <string name="grades_current_unavailable">Current semester grades could not be loaded. Connect to the internet and refresh.</string>
+    <string name="grades_previous_unavailable">Previous semester grades have not been saved yet. Connect to the internet and refresh.</string>
 </resources>
