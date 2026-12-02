@@ -19,6 +19,7 @@ public class Tile {
     // Action types
     public static final String ACTION_PLAN = "plan";
     public static final String ACTION_GRADES = "grades";
+    public static final String ACTION_FINANCE = "finance";
     public static final String ACTION_INFO = "info";
     public static final String ACTION_NEWS = "news";
     public static final String ACTION_ACTIVITY = "activity"; // Generic activity

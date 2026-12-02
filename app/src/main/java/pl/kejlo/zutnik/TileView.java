@@ -317,6 +317,8 @@ public class TileView extends FrameLayout {
                 return R.drawable.ic_calendar;
             case Tile.ACTION_GRADES:
                 return R.drawable.ic_school;
+            case Tile.ACTION_FINANCE:
+                return R.drawable.ic_wallet;
             case Tile.ACTION_NEWS:
                 return R.drawable.ic_newspaper;
             case Tile.ACTION_NEWS_LATEST:

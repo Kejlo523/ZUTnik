@@ -20,6 +20,7 @@ public class FinanceAdapter extends RecyclerView.Adapter<FinanceAdapter.ViewHold
     public interface Listener {
         void onCopyAccount(FinanceRecord record);
         void onCopyDetails(FinanceRecord record);
+        void onOpenPaymentQr();
     }
 
     private final Listener listener;
@@ -71,41 +72,26 @@ public class FinanceAdapter extends RecyclerView.Adapter<FinanceAdapter.ViewHold
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         FinanceRecord item = items.get(position);
+        FinanceRecord.Status status = item.getStatus();
         holder.titleView.setText(item.getSafeTitle());
         bindStatusChip(holder, item);
-        holder.amountLabelView.setText(item.isPayment
-                ? R.string.finance_label_outstanding : R.string.finance_label_amount);
-        holder.balanceLabelView.setText(item.isPayment
-                ? R.string.finance_label_settlements : R.string.finance_label_balance);
-        bindMoneyRow(holder.chargeRow, holder.chargeValueView, item.formatMoney(item.chargeText));
-
-        bindMoneyCard(holder.amountCard, holder.amountValueView, item.formatMoney(item.amountText));
-        bindMoneyCard(holder.balanceCard, holder.balanceValueView, item.formatMoney(item.balanceText));
-        bindMoneyRow(holder.paidRow, holder.paidValueView, item.formatMoney(item.paidText));
+        holder.amountLabelView.setText(!item.isPayment ? R.string.finance_label_paid
+                : status == FinanceRecord.Status.OVERPAID ? R.string.finance_summary_overpaid
+                : R.string.finance_label_outstanding);
+        bindTextRow(holder.amountCard, holder.amountValueView, item.getDisplayAmount());
+        bindTextRow(holder.balanceCard, holder.balanceValueView,
+                !item.isPayment && item.balanceValue > 0 ? item.formatMoney(item.balanceText) : null);
         bindTextRow(holder.dueDateRow, holder.dueDateValueView, item.dueDateText);
         bindTextRow(holder.paidDateRow, holder.paidDateValueView, item.paidDateText);
-        bindBalanceColor(holder, item);
         updateMetaVisibility(holder);
 
-        if (item.hasAccount()) {
-            holder.accountContainer.setVisibility(View.VISIBLE);
-            holder.accountValueView.setText(item.getFormattedAccount());
-            holder.copyAccountButton.setEnabled(true);
-            holder.accountContainer.setOnClickListener(v -> listener.onCopyAccount(item));
-        } else {
-            holder.accountContainer.setVisibility(View.GONE);
-            holder.accountValueView.setText("");
-            holder.copyAccountButton.setEnabled(false);
-            holder.accountContainer.setOnClickListener(null);
-        }
-
-        holder.copyAccountButton.setOnClickListener(v -> listener.onCopyAccount(item));
+        bindTextRow(holder.accountContainer, holder.accountValueView, item.getFormattedAccount());
+        holder.accountContainer.setOnClickListener(v -> listener.onCopyAccount(item));
         holder.copyDetailsButton.setOnClickListener(v -> listener.onCopyDetails(item));
-        holder.accountValueView.setOnClickListener(v -> {
-            if (item.hasAccount()) {
-                listener.onCopyAccount(item);
-            }
-        });
+        boolean showQr = item.isPayment && status == FinanceRecord.Status.DUE
+                && ZutnikSession.getInstance(holder.itemView.getContext()).isUsosLogin();
+        holder.paymentQrButton.setVisibility(showQr ? View.VISIBLE : View.GONE);
+        holder.paymentQrButton.setOnClickListener(v -> listener.onOpenPaymentQr());
     }
 
     private void bindStatusChip(@NonNull ViewHolder holder, FinanceRecord item) {
@@ -153,47 +139,10 @@ public class FinanceAdapter extends RecyclerView.Adapter<FinanceAdapter.ViewHold
         valueView.setText(value.trim());
     }
 
-    private void bindMoneyRow(@NonNull View row, @NonNull android.widget.TextView valueView, String value) {
-        bindTextRow(row, valueView, value);
-    }
-
-    private void bindMoneyCard(@NonNull View card, @NonNull android.widget.TextView valueView, String value) {
-        String formatted = FinanceRecord.normalizeText(value);
-        if (formatted == null || formatted.trim().isEmpty()) {
-            card.setVisibility(View.GONE);
-            valueView.setText("");
-            return;
-        }
-        card.setVisibility(View.VISIBLE);
-        valueView.setText(formatted);
-    }
-
     private void updateMetaVisibility(@NonNull ViewHolder holder) {
-        boolean hasMeta = holder.chargeRow.getVisibility() == View.VISIBLE
-                || holder.paidRow.getVisibility() == View.VISIBLE
-                || holder.dueDateRow.getVisibility() == View.VISIBLE
+        boolean hasMeta = holder.dueDateRow.getVisibility() == View.VISIBLE
                 || holder.paidDateRow.getVisibility() == View.VISIBLE;
         holder.metaContainer.setVisibility(hasMeta ? View.VISIBLE : View.GONE);
-    }
-
-    private void bindBalanceColor(@NonNull ViewHolder holder, @NonNull FinanceRecord item) {
-        int colorAttr;
-        switch (item.getStatus()) {
-            case DUE:
-                colorAttr = R.attr.mzDanger;
-                break;
-            case PAID:
-                colorAttr = R.attr.mzSuccess;
-                break;
-            case OVERPAID:
-                colorAttr = R.attr.mzAccent;
-                break;
-            default:
-                colorAttr = R.attr.mzText;
-                break;
-        }
-        holder.balanceValueView.setTextColor(
-                ThemeManager.resolveColor(holder.itemView.getContext(), colorAttr));
     }
 
     @Override
@@ -237,19 +186,14 @@ public class FinanceAdapter extends RecyclerView.Adapter<FinanceAdapter.ViewHold
         final android.widget.TextView amountLabelView;
         final View balanceCard;
         final android.widget.TextView balanceValueView;
-        final android.widget.TextView balanceLabelView;
-        final View chargeRow;
-        final android.widget.TextView chargeValueView;
         final View metaContainer;
-        final View paidRow;
-        final android.widget.TextView paidValueView;
         final View dueDateRow;
         final android.widget.TextView dueDateValueView;
         final View paidDateRow;
         final android.widget.TextView paidDateValueView;
         final View accountContainer;
         final android.widget.TextView accountValueView;
-        final MaterialButton copyAccountButton;
+        final MaterialButton paymentQrButton;
         final MaterialButton copyDetailsButton;
 
         ViewHolder(@NonNull View itemView) {
@@ -261,19 +205,14 @@ public class FinanceAdapter extends RecyclerView.Adapter<FinanceAdapter.ViewHold
             amountLabelView = itemView.findViewById(R.id.financeAmountLabel);
             balanceCard = itemView.findViewById(R.id.financeBalanceCard);
             balanceValueView = itemView.findViewById(R.id.financeBalanceValue);
-            balanceLabelView = itemView.findViewById(R.id.financeBalanceLabel);
-            chargeRow = itemView.findViewById(R.id.financeChargeRow);
-            chargeValueView = itemView.findViewById(R.id.financeChargeValue);
             metaContainer = itemView.findViewById(R.id.financeMetaContainer);
-            paidRow = itemView.findViewById(R.id.financePaidRow);
-            paidValueView = itemView.findViewById(R.id.financePaidValue);
             dueDateRow = itemView.findViewById(R.id.financeDueDateRow);
             dueDateValueView = itemView.findViewById(R.id.financeDueDateValue);
             paidDateRow = itemView.findViewById(R.id.financePaidDateRow);
             paidDateValueView = itemView.findViewById(R.id.financePaidDateValue);
             accountContainer = itemView.findViewById(R.id.financeAccountContainer);
             accountValueView = itemView.findViewById(R.id.financeAccountValue);
-            copyAccountButton = itemView.findViewById(R.id.btnFinanceCopyAccount);
+            paymentQrButton = itemView.findViewById(R.id.btnFinancePaymentQr);
             copyDetailsButton = itemView.findViewById(R.id.btnFinanceCopyDetails);
         }
     }

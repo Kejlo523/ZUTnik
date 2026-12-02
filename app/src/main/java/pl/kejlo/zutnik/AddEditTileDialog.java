@@ -204,6 +204,8 @@ public class AddEditTileDialog extends DialogFragment {
         actionValues.add(Tile.ACTION_PLAN);
         actionLabels.add(getString(R.string.tile_action_grades));
         actionValues.add(Tile.ACTION_GRADES);
+        actionLabels.add(getString(R.string.finance_title));
+        actionValues.add(Tile.ACTION_FINANCE);
         actionLabels.add(getString(R.string.tile_action_info));
         actionValues.add(Tile.ACTION_INFO);
         actionLabels.add(getString(R.string.tile_action_news));

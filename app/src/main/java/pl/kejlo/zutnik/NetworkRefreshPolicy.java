@@ -182,13 +182,14 @@ public final class NetworkRefreshPolicy {
         }
 
         if (mode == Mode.BACKGROUND) {
-            if ((module == Module.GRADES || module == Module.PLAN) && !hasCachedAcademicCalendar(appContext)) {
+            boolean usos = ZutnikSession.getInstance(appContext).isUsosLogin();
+            if (!usos && (module == Module.GRADES || module == Module.PLAN) && !hasCachedAcademicCalendar(appContext)) {
                 return deny("missing_academic_calendar", cacheAgeMs);
             }
-            if (module == Module.GRADES && !isGradesWindow(appContext, LocalDate.now())) {
+            if (!usos && module == Module.GRADES && !isGradesWindow(appContext, LocalDate.now())) {
                 return deny("outside_grades_window", cacheAgeMs);
             }
-            if (module == Module.PLAN && !isPlanWindow(appContext, LocalDate.now())) {
+            if (!usos && module == Module.PLAN && !isPlanWindow(appContext, LocalDate.now())) {
                 return deny("outside_plan_window", cacheAgeMs);
             }
             long lastAttempt = prefs(appContext).getLong(key(KEY_LAST_ATTEMPT_PREFIX, module, scope), 0L);
@@ -228,6 +229,7 @@ public final class NetworkRefreshPolicy {
         if (module == Module.FINANCE) {
             return CachePolicy.FINANCE_TTL_MS;
         }
+        if (module == Module.GRADES) return (NotificationSyncManager.SYNC_INTERVAL_MINUTES - 15L) * 60_000L;
         return CachePolicy.BACKGROUND_SYNC_INTERVAL_MS;
     }
 

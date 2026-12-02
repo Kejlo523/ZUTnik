@@ -121,7 +121,7 @@ final class PlanNotificationDiffEngine {
                 matchedPrevious[i] = true;
                 matchedCurrent[bestIndex] = true;
                 Event newEvent = currentEvents.get(bestIndex);
-                if (isVisibleSlotChanged(oldEvent, newEvent)) {
+                if (!oldEvent.cancelled && !newEvent.cancelled && isVisibleSlotChanged(oldEvent, newEvent)) {
                     diff.moved.add(new Move(oldEvent, newEvent));
                 } else {
                     registerMatchedChange(diff, oldEvent, newEvent);
@@ -130,7 +130,7 @@ final class PlanNotificationDiffEngine {
         }
 
         for (int i = 0; i < previousEvents.size(); i++) {
-            if (!matchedPrevious[i]) {
+            if (!matchedPrevious[i] && !previousEvents.get(i).cancelled) {
                 diff.removed.add(previousEvents.get(i));
             }
         }
@@ -166,7 +166,9 @@ final class PlanNotificationDiffEngine {
             diff.cancelled.add(newEvent);
             return;
         }
-        if (isMeaningfulDetailChange(oldEvent, newEvent)) {
+        if (oldEvent.cancelled && !newEvent.cancelled) {
+            diff.added.add(newEvent);
+        } else if (!newEvent.cancelled && isMeaningfulDetailChange(oldEvent, newEvent)) {
             diff.updated.add(new Update(oldEvent, newEvent));
         }
     }
@@ -190,6 +192,9 @@ final class PlanNotificationDiffEngine {
 
     private static boolean sameMoveIdentity(Event first, Event second) {
         if (!sameSubjectIdentity(first, second)) {
+            return false;
+        }
+        if (!first.groupKey.isEmpty() && !second.groupKey.isEmpty() && !first.groupKey.equals(second.groupKey)) {
             return false;
         }
         if (first.typeKey.isEmpty() || second.typeKey.isEmpty()) {

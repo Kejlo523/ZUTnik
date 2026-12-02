@@ -87,9 +87,7 @@ public class FinanceRepository {
     }
 
     public FinanceSnapshot loadPaymentsForActiveStudyFromNetwork() throws Exception {
-        String cacheKey = buildFinanceCacheKey();
-        FinanceSnapshot cachedSnapshot = readSnapshot(cacheKey, true);
-        return fetchPaymentsForActiveStudy(cacheKey, cachedSnapshot);
+        return fetchPaymentsForActiveStudy(buildFinanceCacheKey(), null);
     }
 
     private FinanceSnapshot fetchPaymentsForActiveStudy(String cacheKey, FinanceSnapshot cachedSnapshot)

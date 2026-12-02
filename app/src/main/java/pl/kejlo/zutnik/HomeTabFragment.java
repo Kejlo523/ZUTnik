@@ -608,6 +608,9 @@ public class HomeTabFragment extends ZutnikTabFragment {
                 case Tile.ACTION_GRADES:
                     shellActivity().switchToTab(MainNavHelper.Screen.GRADES, false);
                     return;
+                case Tile.ACTION_FINANCE:
+                    MainNavHelper.navigateFrom(shellActivity(), MainNavHelper.Screen.FINANCE);
+                    return;
                 case Tile.ACTION_INFO:
                     shellActivity().switchToTab(MainNavHelper.Screen.INFO, false);
                     return;
@@ -623,9 +626,9 @@ public class HomeTabFragment extends ZutnikTabFragment {
                 case Tile.ACTION_PLAN_SEARCH:
                     try {
                         org.json.JSONObject search = new org.json.JSONObject(tile.actionData);
-                        String category = search.optString("ck", "album").trim();
+                        String category = search.optString("ck").trim();
                         String query = search.optString("q", "").trim();
-                        if (query.isEmpty()) {
+                        if (query.isEmpty() || !PlanRepository.isSearchCategory(category)) {
                             throw new org.json.JSONException("Missing search query");
                         }
                         shellActivity().openPlanSearch(category, query);

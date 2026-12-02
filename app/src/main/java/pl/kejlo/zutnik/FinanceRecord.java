@@ -142,6 +142,12 @@ public class FinanceRecord {
         }
     }
 
+    String getDisplayAmount() {
+        if (!isPayment || getStatus() == Status.DUE) return formatMoney(amountText);
+        if (getStatus() == Status.OVERPAID) return formatMoney(Double.toString(balanceValue));
+        return null;
+    }
+
     /** Both live API objects and JSON strings saved by older builds must stay out of the UI. */
     static String normalizeCurrency(Object value) {
         if (value instanceof JSONObject) return normalizeCurrency(((JSONObject) value).opt("id"));

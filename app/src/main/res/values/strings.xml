@@ -132,9 +132,13 @@
   <string name="finance_label_account">Konto do wpłaty</string>
   <string name="finance_copy_account">Kopiuj konto</string>
   <string name="finance_copy_details">Kopiuj dane</string>
+  <string name="finance_payment_qr">Kod QR w USOSweb</string>
+  <string name="finance_payment_qr_steps">W USOSweb otwórz Dla wszystkich → Płatności → Należności nierozliczone. Zaznacz opłatę i wybierz Dane do przelewu, aby wyświetlić kod QR.</string>
+  <string name="finance_open_usosweb">Otwórz USOSweb</string>
+  <string name="finance_line_overpayment">Nadpłata: %1$s</string>
   <string name="finance_copy_account_missing">Brak numeru konta do skopiowania</string>
   <string name="finance_copy_account_dialog_title">Numer konta skopiowany</string>
-  <string name="finance_copy_account_dialog_message">Uwaga: zawsze zweryfikuj konto i sprawdź je również w eDziekanacie.</string>
+  <string name="finance_copy_account_dialog_message">Przed przelewem sprawdź numer konta w danych do przelewu w USOSweb.</string>
   <string name="finance_copy_details_success">Dane płatności skopiowane</string>
   <string name="finance_line_amount">Kwota: %1$s</string>
   <string name="finance_line_paid">Wpłata: %1$s</string>
@@ -436,12 +440,12 @@
   <string name="settings_notifications_finance_label">Powiadomienia o finansach</string>
   <string name="settings_notifications_finance_desc">Monitoruj terminy płatności i nowe zaksięgowane wpłaty.</string>
   <string name="settings_notifications_finance_categories">Kategorie finansów</string>
-  <string name="settings_notifications_finance_due">Przypomnienie 5 dni przed terminem</string>
+  <string name="settings_notifications_finance_due">Przypomnienie do 5 dni przed terminem</string>
   <string name="settings_notifications_finance_booked">Płatność zaksięgowana</string>
   <string name="settings_notifications_plan_label">Powiadomienia o zmianach planu</string>
   <string name="settings_notifications_plan_desc">Monitoruj zmiany w planie do 2 tygodni do przodu.</string>
   <string name="settings_notifications_plan_categories">Kategorie zmian planu</string>
-  <string name="settings_notifications_plan_moved">Przeniesienie zajęć</string>
+  <string name="settings_notifications_plan_moved">Zmiana terminu, sali lub szczegółów zajęć</string>
   <string name="settings_notifications_plan_cancelled">Odwołanie zajęć</string>
   <string name="settings_notifications_plan_added">Nowe zajęcia</string>
   <string name="settings_notifications_plan_removed">Usunięcie zajęć</string>
@@ -464,7 +468,7 @@
   <string name="notif_grades_summary">Dodano nowych ocen: %1$d</string>
   <string name="notif_more_items">+%1$d więcej</string>
   <string name="notif_finance_due_title">Zbliża się termin płatności</string>
-  <string name="notif_finance_due_summary">Płatności z terminem za 5 dni: %1$d</string>
+  <string name="notif_finance_due_summary">Płatności z terminem w ciągu 5 dni: %1$d</string>
   <string name="notif_finance_due_line">%1$s: termin %2$s</string>
   <string name="notif_finance_due_line_with_amount">%1$s: termin %2$s (%3$s)</string>
   <string name="notif_finance_booked_title">Płatność zaksięgowana</string>
@@ -797,12 +801,13 @@
   <string name="plan_sync_preparing">Synchronizacja planu USOS…</string>
   <string name="plan_sync_paused">Synchronizacja przerwana · dostępne pobrane dane</string>
   <string name="plan_sync_unavailable">Nie udało się pobrać planu · spróbuj ponownie</string>
+  <string name="plan_sync_archived">Archiwalny plan · dane zapisane na urządzeniu</string>
   <string name="plan_sync_fallback">Plan z awaryjnego źródła · USOS niedostępny</string>
   <string name="plan_sync_export_incomplete">Plan nie jest jeszcze w pełni zsynchronizowany. Połącz się z siecią i spróbuj ponownie.</string>
     <string name="finance_payment_title">Należność</string>
     <string name="finance_remittance_title">Wpłata</string>
     <string name="settings_plan_sync_title">Pełna synchronizacja planu</string>
-    <string name="settings_plan_sync_desc">Pobierz ponownie cały dostępny plan, w tym zajęcia, egzaminy i terminy ze wszystkich semestrów. Dostępne raz na 2 godziny. Po błędzie możesz spróbować ponownie od razu.</string>
+    <string name="settings_plan_sync_desc">Pobierz ponownie zajęcia i egzaminy z bieżącego i nadchodzących semestrów. Starszy plan zostaje zapisany na urządzeniu. Dostępne raz na 2 godziny. Po błędzie możesz spróbować ponownie od razu.</string>
     <string name="settings_plan_sync_action">Wymuś pełną synchronizację</string>
     <string name="settings_plan_sync_ready">Możesz zsynchronizować cały plan.</string>
     <string name="settings_plan_sync_cooldown">Plan zsynchronizowany. Ponownie za %1$d min.</string>
@@ -830,4 +835,8 @@
     <string name="finance_label_settlements">Saldo rozliczeń</string>
     <string name="finance_line_charge">Kwota naliczenia: %1$s</string>
     <string name="finance_line_settlements">Saldo rozliczeń: %1$s</string>
+    <string name="grades_show_previous">Pokaż oceny z poprzedniego semestru</string>
+    <string name="grades_hide_previous">Ukryj oceny z poprzedniego semestru</string>
+    <string name="grades_current_unavailable">Nie udało się wczytać ocen z bieżącego semestru. Połącz się z internetem i odśwież.</string>
+    <string name="grades_previous_unavailable">Oceny z poprzedniego semestru nie są jeszcze zapisane. Połącz się z internetem i odśwież.</string>
 </resources>
