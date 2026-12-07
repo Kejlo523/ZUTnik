@@ -207,13 +207,13 @@
   <string name="usos_search_service_unavailable">Could not load data from USOS. Try again in a few minutes.</string>
   <string name="usos_search_cancelled">Search cancelled.</string>
   <string name="usos_search_session_changed">Your USOS account has changed. Open search again.</string>
-  <string name="usos_search_other_album_unsupported">USOS does not provide other students&#8217; timetables by student number.</string>
   <string name="usos_search_unsupported_category">This search category is not available in USOS.</string>
   <string name="usos_search_invalid_id">Invalid selection. Select a suggestion.</string>
   <string name="usos_search_range_too_wide">Select a range of no more than six weeks.</string>
-  <string name="plan_search_own_album_only">USOS only provides your own timetable by student number. Use the other categories for staff, rooms and courses.</string>
   <string name="plan_widget_sync_required">No downloaded timetable. Refresh the widget or open your timetable.</string>
   <string name="plan_search_album_no_autocomplete">Enter album number and press Search</string>
+  <string name="plan_search_invalid_album">Enter a student ID containing 1–12 digits.</string>
+  <string name="plan_search_album_unavailable">Could not load the timetable from Plan ZUT. Try again shortly.</string>
   <string name="plan_search_type_to_search">Start typing to see suggestions…</string>
   <string name="plan_type_lecture">Lecture</string>
   <string name="plan_type_lab">Laboratory</string>

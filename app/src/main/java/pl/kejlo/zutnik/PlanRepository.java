@@ -370,15 +370,7 @@ public class PlanRepository {
         List<PlanEventRaw> rawEvents = new ArrayList<>();
         boolean usos = appContext != null && ZutnikSession.getInstance(appContext).isUsosLogin();
         try {
-            if (usos && search != null && ("album".equals(search.category) || "number".equals(search.category))) {
-                String ownAlbum = ZutnikSession.getInstance(appContext).getStudentNumber();
-                String query = search.query != null ? search.query.trim() : "";
-                if (ownAlbum == null || ownAlbum.isEmpty() || !ownAlbum.equals(query)) {
-                    r.searchError = appContext.getString(R.string.plan_search_own_album_only);
-                } else {
-                    return cacheOnly ? loadPlanFromCache(viewMode, currentDate) : loadPlan(viewMode, currentDate);
-                }
-            } else if (usos) {
+            if (search != null && appContext != null && (usos || isAlbumSearchCategory(search.category))) {
                 UsosTimetableSearch.Result result = UsosTimetableSearch.get(appContext).load(
                         search.category, search.query, rangeStart, rangeEnd, cacheOnly, r.debug);
                 rawEvents.addAll(result.events);
@@ -481,6 +473,7 @@ public class PlanRepository {
      * @return List of suggestion strings (item names)
      */
     public List<String> fetchSearchSuggestions(String kind, String query) throws IOException, JSONException {
+        if (isAlbumSearchCategory(kind)) return Collections.emptyList();
         if (appContext != null && ZutnikSession.getInstance(appContext).isUsosLogin()) {
             List<String> labels = new ArrayList<>();
             for (UsosTimetableSearch.Suggestion suggestion : fetchPlanSearchSuggestions(kind, query, LocalDate.now())) {
@@ -526,6 +519,7 @@ public class PlanRepository {
 
     public List<UsosTimetableSearch.Suggestion> fetchPlanSearchSuggestions(
             String kind, String query, LocalDate anchor) throws IOException, JSONException {
+        if (isAlbumSearchCategory(kind)) return Collections.emptyList();
         if (appContext != null && ZutnikSession.getInstance(appContext).isUsosLogin()) {
             return UsosTimetableSearch.get(appContext).suggestions(kind, query, anchor);
         }
@@ -631,7 +625,7 @@ public class PlanRepository {
         return out;
     }
 
-    private PlanEventRaw parsePlanEventRaw(JSONObject e) {
+    static PlanEventRaw parsePlanEventRaw(JSONObject e) {
         if (e == null)
             return null;
         String start = e.optString("start", "");
@@ -849,7 +843,15 @@ public class PlanRepository {
 
     static boolean isSearchCategory(String category) {
         return "teacher".equals(category) || "room".equals(category)
-                || "subject".equals(category) || "group".equals(category);
+                || "subject".equals(category) || "group".equals(category) || isAlbumSearchCategory(category);
+    }
+
+    static boolean isAlbumSearchCategory(String category) {
+        return "album".equals(category) || "number".equals(category);
+    }
+
+    static boolean isValidSearchAlbum(String query) {
+        return query != null && query.trim().matches("[0-9]{1,12}");
     }
 
     public static List<SavedSearch> loadSavedSearches(Context context) {

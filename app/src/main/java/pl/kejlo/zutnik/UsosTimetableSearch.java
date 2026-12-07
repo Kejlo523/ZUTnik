@@ -35,6 +35,9 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import okhttp3.HttpUrl;
+import okhttp3.Request;
+import okhttp3.Response;
 import pl.kejlo.zutnik.PlanRepository.PlanDebug;
 import pl.kejlo.zutnik.PlanRepository.PlanEventRaw;
 
@@ -52,6 +55,7 @@ public final class UsosTimetableSearch {
     private static final int MAX_PAYLOAD_BYTES = 4 * 1024 * 1024;
     private static final int MAX_WEEK_REQUESTS = 6;
     private static final int MAX_COURSE_UNITS = 20;
+    private static final String ALBUM_ENDPOINT = "https://plan.zut.edu.pl/schedule_student.php";
     private static final String ACTIVITY_FIELDS = "type|start_time|end_time|name|course_id|course_name"
             + "|classtype_id|classtype_name|group_number|unit_id|building_name|room_number|frequency";
     private static final String COURSE_FIELDS = "id|name|terms";
@@ -138,6 +142,7 @@ public final class UsosTimetableSearch {
     public synchronized List<Suggestion> suggestions(String category, String query, LocalDate anchor)
             throws IOException, JSONException {
         checkCurrent();
+        requireUsosCredentials();
         String kind = kind(category);
         String value = text(query);
         if (value.length() < 2) return Collections.emptyList();
@@ -196,6 +201,8 @@ public final class UsosTimetableSearch {
                                     boolean cacheOnly, PlanDebug debug) throws IOException, JSONException {
         checkCurrent();
         validateRange(start, end);
+        if (PlanRepository.isAlbumSearchCategory(category)) return loadAlbum(query, start, end, cacheOnly, debug);
+        requireUsosCredentials();
         long before = requestsCompleted;
         String kind = kind(category);
         String value = text(query);
@@ -266,6 +273,42 @@ public final class UsosTimetableSearch {
                 }
             }
         }
+        return finishSearch(events, pieces, start, end, before);
+    }
+
+    private Result loadAlbum(String query, LocalDate start, LocalDate end, boolean cacheOnly, PlanDebug debug)
+            throws IOException, JSONException {
+        if (!PlanRepository.isValidSearchAlbum(query)) {
+            throw new IOException(context.getString(R.string.plan_search_invalid_album));
+        }
+        long before = requestsCompleted;
+        List<Entry> pieces = new ArrayList<>();
+        List<PlanEventRaw> events = new ArrayList<>();
+        for (Window week : windows(start, end)) {
+            Entry entry = fetch(ALBUM_ENDPOINT, params("kind", "apiwi", "album", query.trim(),
+                    "start", week.start.toString(), "end", week.end.plusDays(1).toString()),
+                    TIMETABLE_TTL, cacheOnly, UsosTimetableSearch::validateAlbumActivities, debug);
+            pieces.add(entry);
+            if (entry == null) continue;
+            JSONArray activities = entry.array();
+            for (int i = 0; i < activities.length(); i++) {
+                JSONObject row = activities.optJSONObject(i);
+                if (row == null) continue;
+                PlanEventRaw event = PlanRepository.parsePlanEventRaw(row);
+                event.start = event.start.replace(' ', 'T');
+                event.end = event.end.replace(' ', 'T');
+                if (text(event.worker).isEmpty()) event.worker = scalar(row, "nazwisko");
+                if (text(event.lessonStatus).isEmpty()) event.lessonStatus = scalar(row, "status_item");
+                event.sourceId = identity(scalar(row, "id"), event.start, event.end, event.title,
+                        event.room, event.groupName);
+                events.add(event);
+            }
+        }
+        return finishSearch(events, pieces, start, end, before);
+    }
+
+    private Result finishSearch(List<PlanEventRaw> events, List<Entry> pieces,
+                                LocalDate start, LocalDate end, long before) throws IOException {
         checkCurrent();
         Map<String, PlanEventRaw> unique = new LinkedHashMap<>();
         for (PlanEventRaw event : events) {
@@ -434,8 +477,10 @@ public final class UsosTimetableSearch {
             if (old != null) return old;
             throw new IOException(context.getString(R.string.usos_search_offline_uncached));
         }
-        if (authFailed) throw new IOException(context.getString(R.string.usos_search_auth_required));
-        if (backedOff(key, now) || backedOff("network", now)) {
+        boolean album = ALBUM_ENDPOINT.equals(endpoint);
+        String networkKey = album ? "network:plan_zut" : "network";
+        if (!album && authFailed) throw new IOException(context.getString(R.string.usos_search_auth_required));
+        if (backedOff(key, now) || backedOff(networkKey, now)) {
             if (old != null) return old;
             throw new IOException(context.getString(R.string.usos_search_retry_later));
         }
@@ -445,8 +490,7 @@ public final class UsosTimetableSearch {
             pace();
             String body;
             try {
-                // Values stay raw for OAuth signing; UsosApi owns URL escaping.
-                body = UsosApi.getRaw(endpoint, token, secret, parameters);
+                body = album ? requestAlbum(parameters) : UsosApi.getRaw(endpoint, token, secret, parameters);
                 checkCurrent();
                 JSONTokener parser = new JSONTokener(body);
                 Object json = parser.nextValue();
@@ -460,26 +504,28 @@ public final class UsosTimetableSearch {
                 UsosApi.HttpException http = failure instanceof UsosApi.HttpException
                         ? (UsosApi.HttpException) failure : null;
                 int code = http == null ? 0 : http.statusCode;
-                if (code == 401) authFailed = true;
-                recordFailure(key, http == null ? 0L : http.retryAfterMs);
+                if (!album && code == 401) authFailed = true;
+                recordFailure(key, networkKey, http == null ? 0L : http.retryAfterMs);
                 debug(debug, endpoint, parameters, code, false, 0);
                 if (old != null && code != 401 && code != 403) return old;
-                int message = code == 401 ? R.string.usos_search_auth_required
+                int message = album ? R.string.plan_search_album_unavailable
+                        : code == 401 ? R.string.usos_search_auth_required
                         : code == 403 ? R.string.usos_search_permission_denied
                         : code == 429 ? R.string.usos_search_rate_limited : R.string.usos_search_service_unavailable;
                 throw new IOException(context.getString(message));
             } catch (JSONException | IllegalArgumentException failure) {
                 checkCurrent();
-                recordFailure(key, 0L);
+                recordFailure(key, networkKey, 0L);
                 debug(debug, endpoint, parameters, 200, false, 0);
                 if (old != null) return old;
-                throw new JSONException(context.getString(R.string.usos_search_invalid_response));
+                throw new JSONException(context.getString(album ? R.string.plan_search_album_unavailable
+                        : R.string.usos_search_invalid_response));
             }
             Entry entry = new Entry(body, System.currentTimeMillis(), ttl);
             checkCurrent();
             putEntry(key, entry);
             retries.remove(key);
-            retries.remove("network");
+            retries.remove(networkKey);
             requestsCompleted++;
             persist();
             Object json = new JSONTokener(body).nextValue();
@@ -491,14 +537,25 @@ public final class UsosTimetableSearch {
         }
     }
 
-    private void recordFailure(String key, long retryAfter) {
+    private static String requestAlbum(Map<String, String> parameters) throws IOException {
+        HttpUrl.Builder url = Objects.requireNonNull(HttpUrl.parse(ALBUM_ENDPOINT)).newBuilder();
+        parameters.forEach(url::addQueryParameter);
+        Request request = new Request.Builder().url(url.build()).header("Accept", "application/json").build();
+        try (Response response = ZutnikNetwork.getClient().newCall(request).execute()) {
+            if (!response.isSuccessful()) throw new UsosApi.HttpException(response, "");
+            if (response.body() == null) throw new IOException("Empty Plan ZUT response");
+            return response.body().string();
+        }
+    }
+
+    private void recordFailure(String key, String networkKey, long retryAfter) {
         long now = System.currentTimeMillis();
         Retry previous = retries.get(key);
         int failures = previous == null ? 1 : Math.min(16, previous.failures + 1);
         long delay = Math.max(Math.min(MAX_BACKOFF, FAILURE_BACKOFF * (1L << (failures - 1))), retryAfter);
         long deadline = delay > Long.MAX_VALUE - now ? Long.MAX_VALUE : now + delay;
         retries.put(key, new Retry(deadline, failures));
-        retries.put("network", new Retry(deadline, failures));
+        retries.put(networkKey, new Retry(deadline, failures));
         while (retries.size() > MAX_RETRIES) retries.remove(retries.keySet().iterator().next());
         persist();
     }
@@ -600,7 +657,7 @@ public final class UsosTimetableSearch {
     }
 
     private boolean matchesSession(ZutnikSession session) {
-        return session != null && !retired && capturedSession == session && session.isUsosLogin()
+        return session != null && !retired && capturedSession == session && session.isLoggedIn()
                 && baseUrl.equals(text(BuildConfig.USOS_BASE_URL)) && userId.equals(text(session.getUserId()))
                 && studyId.equals(text(session.getActiveStudyId()))
                 && token.equals(text(session.getUsosAccessToken()))
@@ -614,6 +671,9 @@ public final class UsosTimetableSearch {
     private void checkCurrent() throws IOException {
         if (Thread.currentThread().isInterrupted()) throw new IOException(context.getString(R.string.usos_search_cancelled));
         if (!isCurrent()) throw new IOException(context.getString(R.string.usos_search_session_changed));
+    }
+
+    private void requireUsosCredentials() throws IOException {
         if (userId.isEmpty() || token.isEmpty() || secret.isEmpty()) {
             throw new IOException(context.getString(R.string.usos_search_auth_required));
         }
@@ -648,8 +708,10 @@ public final class UsosTimetableSearch {
                        int code, boolean valid, int count) {
         if (debug == null || !isCurrent()) return;
         PlanDebug.RequestDebug request = new PlanDebug.RequestDebug();
-        okhttp3.HttpUrl.Builder url = Objects.requireNonNull(okhttp3.HttpUrl.parse(baseUrl + endpoint)).newBuilder();
+        boolean album = ALBUM_ENDPOINT.equals(endpoint);
+        HttpUrl.Builder url = Objects.requireNonNull(HttpUrl.parse(album ? endpoint : baseUrl + endpoint)).newBuilder();
         for (Map.Entry<String, String> parameter : parameters.entrySet()) {
+            if (album && "album".equals(parameter.getKey())) continue;
             url.addQueryParameter(parameter.getKey(), parameter.getValue());
         }
         request.url = url.build().toString();
@@ -667,9 +729,6 @@ public final class UsosTimetableSearch {
         if (value.contains("room") || value.contains("sal")) return "room";
         if (value.contains("group") || value.contains("grup")) return "group";
         if (value.contains("subject") || value.contains("course") || value.contains("przedm")) return "course";
-        if (value.contains("album") || value.contains("number") || value.contains("numer")) {
-            throw new IOException(context.getString(R.string.usos_search_other_album_unsupported));
-        }
         throw new IOException(context.getString(R.string.usos_search_unsupported_category));
     }
 
@@ -816,6 +875,23 @@ public final class UsosTimetableSearch {
                 if (!end.isAfter(start)) throw new JSONException("Invalid activity dates");
             } catch (DateTimeParseException failure) {
                 throw new JSONException("Invalid activity dates");
+            }
+        }
+    }
+
+    private static void validateAlbumActivities(Object value) throws JSONException {
+        JSONArray activities = array(value);
+        for (int i = 0; i < activities.length(); i++) {
+            Object item = activities.get(i);
+            // Plan ZUT includes an empty array before the timetable rows.
+            if (item instanceof JSONArray && ((JSONArray) item).length() == 0) continue;
+            JSONObject row = object(item);
+            try {
+                LocalDateTime start = LocalDateTime.parse(row.getString("start").replace(' ', 'T'));
+                LocalDateTime end = LocalDateTime.parse(row.getString("end").replace(' ', 'T'));
+                if (!end.isAfter(start)) throw new JSONException("Invalid timetable dates");
+            } catch (DateTimeParseException failure) {
+                throw new JSONException("Invalid timetable dates");
             }
         }
     }
