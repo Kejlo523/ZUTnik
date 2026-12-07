@@ -1616,13 +1616,15 @@ public class PlanTabFragment extends ZutnikTabFragment {
                 getString(R.string.plan_search_cat_teacher),
                 getString(R.string.plan_search_cat_room),
                 getString(R.string.plan_search_cat_subject),
-                getString(R.string.plan_search_cat_group)
+                getString(R.string.plan_search_cat_group),
+                getString(R.string.plan_search_cat_album)
         };
         final String[] categoryKeys = {
                 "teacher",
                 "room",
                 "subject",
-                "group"
+                "group",
+                "album"
         };
 
         ArrayAdapter<String> categoryAdapter = new ArrayAdapter<>(requireContext(), R.layout.item_dropdown_category,
@@ -1692,6 +1694,7 @@ public class PlanTabFragment extends ZutnikTabFragment {
                 textView.setText(suggestion);
 
                 boolean isPlaceholder = suggestion.equals(getString(R.string.plan_search_no_suggestions))
+                        || suggestion.equals(getString(R.string.plan_search_album_no_autocomplete))
                         || suggestion.equals(getString(R.string.plan_search_type_to_search));
 
                 holder.itemView.setOnClickListener(v -> {
@@ -1717,15 +1720,25 @@ public class PlanTabFragment extends ZutnikTabFragment {
         suggestionsRecycler.setAdapter(suggestionsAdapter);
 
         Runnable refreshPlaceholder = () -> {
+            if (PlanRepository.isAlbumSearchCategory(categoryKeys[selectedCategory[0]])) {
+                replaceSuggestionItems(suggestionsList,
+                        Collections.singletonList(getString(R.string.plan_search_album_no_autocomplete)), suggestionsAdapter);
+                return;
+            }
             String currentText = input.getText() != null ? input.getText().toString().trim() : "";
             replaceSuggestionItems(suggestionsList, currentText.isEmpty()
                     ? Collections.singletonList(getString(R.string.plan_search_type_to_search))
                     : Collections.emptyList(), suggestionsAdapter);
         };
 
+        int defaultInputType = input.getInputType();
+        Runnable updateInputType = () -> input.setInputType(
+                PlanRepository.isAlbumSearchCategory(categoryKeys[selectedCategory[0]])
+                        ? android.text.InputType.TYPE_CLASS_NUMBER : defaultInputType);
         categoryView.setOnItemClickListener((parent, view, position, id) -> {
             selectedCategory[0] = position;
             suggestionTargets.clear();
+            updateInputType.run();
             input.setText("");
             refreshPlaceholder.run();
         });
@@ -1778,7 +1791,12 @@ public class PlanTabFragment extends ZutnikTabFragment {
                 }
 
                 String query = s.toString().trim();
-                int pos = selectedCategory[0];
+                String kind = categoryKeys[selectedCategory[0]];
+                if (PlanRepository.isAlbumSearchCategory(kind)) {
+                    if (loadingIndicator != null) loadingIndicator.setVisibility(View.GONE);
+                    refreshPlaceholder.run();
+                    return;
+                }
 
                 if (query.length() < 2) {
                     if (loadingIndicator != null) {
@@ -1790,7 +1808,6 @@ public class PlanTabFragment extends ZutnikTabFragment {
                     return;
                 }
 
-                String kind = categoryKeys[pos];
                 if (loadingIndicator != null) {
                     loadingIndicator.setVisibility(View.VISIBLE);
                 }
@@ -1860,43 +1877,17 @@ public class PlanTabFragment extends ZutnikTabFragment {
 
         btnSaveQuery.setOnClickListener(v -> {
             String q = input.getText() != null ? input.getText().toString().trim() : "";
-            if (q.isEmpty()) {
-                Toast.makeText(requireContext(), R.string.plan_search_empty_query, Toast.LENGTH_SHORT).show();
-                return;
-            }
-            if (usesUsosTimetable && q.endsWith("/")) {
-                Toast.makeText(requireContext(), R.string.plan_search_choose_result, Toast.LENGTH_SHORT).show();
-                return;
-            }
-            if (needsUsosSearchSelection(q)) {
-                Toast.makeText(requireContext(), R.string.plan_search_choose_item, Toast.LENGTH_SHORT).show();
-                return;
-            }
             int pos = selectedCategory[0];
-            String catKey = (pos >= 0 && pos < categoryKeys.length) ? categoryKeys[pos] : categoryKeys[0];
-            String catLabel = (pos >= 0 && pos < displayCategories.length) ? displayCategories[pos]
-                    : displayCategories[0];
-
-            showSaveQueryDialog(catKey, catLabel, q);
+            if (!isSearchQueryReady(categoryKeys[pos], q)) return;
+            showSaveQueryDialog(categoryKeys[pos], displayCategories[pos], q);
             dialog.dismiss();
         });
 
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String query = input.getText() != null ? input.getText().toString().trim() : "";
-            if (query.isEmpty()) {
-                Toast.makeText(requireContext(), R.string.plan_search_empty_query, Toast.LENGTH_SHORT).show();
-                return;
-            }
-            if (usesUsosTimetable && query.endsWith("/")) {
-                Toast.makeText(requireContext(), R.string.plan_search_choose_result, Toast.LENGTH_SHORT).show();
-                return;
-            }
             int pos = selectedCategory[0];
-            if (needsUsosSearchSelection(query)) {
-                Toast.makeText(requireContext(), R.string.plan_search_choose_item, Toast.LENGTH_SHORT).show();
-                return;
-            }
+            if (!isSearchQueryReady(categoryKeys[pos], query)) return;
             performSearch(categoryKeys[pos], displayCategories[pos], query);
             dialog.dismiss();
         });
@@ -1909,10 +1900,12 @@ public class PlanTabFragment extends ZutnikTabFragment {
             ViewCompat.requestApplyInsets(searchDialogScroll);
         }
         if (initialCategory != null) {
+            String category = PlanRepository.isAlbumSearchCategory(initialCategory) ? "album" : initialCategory;
             for (int i = 0; i < categoryKeys.length; i++) {
-                if (categoryKeys[i].equals(initialCategory)) {
+                if (categoryKeys[i].equals(category)) {
                     selectedCategory[0] = i;
                     categoryView.setText(displayCategories[i], false);
+                    updateInputType.run();
                     break;
                 }
             }
@@ -1986,7 +1979,11 @@ public class PlanTabFragment extends ZutnikTabFragment {
 
     private void performSearch(String categoryKey, String categoryLabel, String query) {
         if (!PlanRepository.isSearchCategory(categoryKey)) return;
-        if (needsUsosSearchSelection(query)) {
+        if (PlanRepository.isAlbumSearchCategory(categoryKey) && !PlanRepository.isValidSearchAlbum(query)) {
+            Toast.makeText(requireContext(), R.string.plan_search_invalid_album, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (needsUsosSearchSelection(categoryKey, query)) {
             showSearchDialog(categoryKey, query);
             return;
         }
@@ -2000,8 +1997,27 @@ public class PlanTabFragment extends ZutnikTabFragment {
         Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show();
     }
 
-    private boolean needsUsosSearchSelection(String query) {
-        return usesUsosTimetable && !query.trim().matches("(?s).*\\[[^\\[\\]]+\\]$");
+    private boolean isSearchQueryReady(String category, String query) {
+        int message;
+        if (PlanRepository.isAlbumSearchCategory(category)) {
+            if (PlanRepository.isValidSearchAlbum(query)) return true;
+            message = R.string.plan_search_invalid_album;
+        } else if (query.isEmpty()) {
+            message = R.string.plan_search_empty_query;
+        } else if (usesUsosTimetable && query.endsWith("/")) {
+            message = R.string.plan_search_choose_result;
+        } else if (needsUsosSearchSelection(category, query)) {
+            message = R.string.plan_search_choose_item;
+        } else {
+            return true;
+        }
+        Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show();
+        return false;
+    }
+
+    private boolean needsUsosSearchSelection(String category, String query) {
+        return usesUsosTimetable && !PlanRepository.isAlbumSearchCategory(category)
+                && !query.trim().matches("(?s).*\\[[^\\[\\]]+\\]$");
     }
 
     public void applyExternalSearch(String categoryKey, String query) {
@@ -2021,6 +2037,9 @@ public class PlanTabFragment extends ZutnikTabFragment {
                 return getString(R.string.plan_search_cat_subject);
             case "group":
                 return getString(R.string.plan_search_cat_group);
+            case "album":
+            case "number":
+                return getString(R.string.plan_search_cat_album);
             default:
                 return getString(R.string.plan_search_cat_teacher);
         }
