@@ -1613,18 +1613,18 @@ public class PlanTabFragment extends ZutnikTabFragment {
         }
 
         String[] displayCategories = {
+                getString(R.string.plan_search_cat_album),
                 getString(R.string.plan_search_cat_teacher),
                 getString(R.string.plan_search_cat_room),
                 getString(R.string.plan_search_cat_subject),
-                getString(R.string.plan_search_cat_group),
-                getString(R.string.plan_search_cat_album)
+                getString(R.string.plan_search_cat_group)
         };
         final String[] categoryKeys = {
+                "album",
                 "teacher",
                 "room",
                 "subject",
-                "group",
-                "album"
+                "group"
         };
 
         ArrayAdapter<String> categoryAdapter = new ArrayAdapter<>(requireContext(), R.layout.item_dropdown_category,
@@ -1720,12 +1720,12 @@ public class PlanTabFragment extends ZutnikTabFragment {
         suggestionsRecycler.setAdapter(suggestionsAdapter);
 
         Runnable refreshPlaceholder = () -> {
+            String currentText = input.getText() != null ? input.getText().toString().trim() : "";
             if (PlanRepository.isAlbumSearchCategory(categoryKeys[selectedCategory[0]])) {
                 replaceSuggestionItems(suggestionsList,
                         Collections.singletonList(getString(R.string.plan_search_album_no_autocomplete)), suggestionsAdapter);
                 return;
             }
-            String currentText = input.getText() != null ? input.getText().toString().trim() : "";
             replaceSuggestionItems(suggestionsList, currentText.isEmpty()
                     ? Collections.singletonList(getString(R.string.plan_search_type_to_search))
                     : Collections.emptyList(), suggestionsAdapter);
@@ -1747,6 +1747,7 @@ public class PlanTabFragment extends ZutnikTabFragment {
             inputCategoryLayout.setEndIconOnClickListener(v -> categoryView.showDropDown());
         }
 
+        updateInputType.run();
         refreshPlaceholder.run();
 
         if (searchDialogScroll instanceof ViewGroup) {
@@ -1877,18 +1878,22 @@ public class PlanTabFragment extends ZutnikTabFragment {
 
         btnSaveQuery.setOnClickListener(v -> {
             String q = input.getText() != null ? input.getText().toString().trim() : "";
-            int pos = selectedCategory[0];
-            if (!isSearchQueryReady(categoryKeys[pos], q)) return;
-            showSaveQueryDialog(categoryKeys[pos], displayCategories[pos], q);
+            String category = categoryKeys[selectedCategory[0]];
+            if (!isSearchQueryReady(category, q)) return;
+            if (PlanRepository.isAlbumSearchCategory(category)) {
+                saveSearchQuery(q, category, categoryLabel(category), q);
+            } else {
+                showSaveQueryDialog(category, categoryLabel(category), q);
+            }
             dialog.dismiss();
         });
 
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String query = input.getText() != null ? input.getText().toString().trim() : "";
-            int pos = selectedCategory[0];
-            if (!isSearchQueryReady(categoryKeys[pos], query)) return;
-            performSearch(categoryKeys[pos], displayCategories[pos], query);
+            String category = categoryKeys[selectedCategory[0]];
+            if (!isSearchQueryReady(category, query)) return;
+            performSearch(category, categoryLabel(category), query);
             dialog.dismiss();
         });
         if (dialog.getWindow() != null) {

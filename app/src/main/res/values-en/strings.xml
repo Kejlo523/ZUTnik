@@ -211,7 +211,7 @@
   <string name="usos_search_invalid_id">Invalid selection. Select a suggestion.</string>
   <string name="usos_search_range_too_wide">Select a range of no more than six weeks.</string>
   <string name="plan_widget_sync_required">No downloaded timetable. Refresh the widget or open your timetable.</string>
-  <string name="plan_search_album_no_autocomplete">Enter album number and press Search</string>
+  <string name="plan_search_album_no_autocomplete">Enter a student ID to search for or save the timetable.</string>
   <string name="plan_search_invalid_album">Enter a student ID containing 1–12 digits.</string>
   <string name="plan_search_album_unavailable">Could not load the timetable from Plan ZUT. Try again shortly.</string>
   <string name="plan_search_type_to_search">Start typing to see suggestions…</string>
@@ -409,6 +409,7 @@
   <string name="dialog_add_edit_tile_label_url_section">URL Address (https://…)</string>
   <string name="dialog_add_edit_tile_hint_url">https://google.com</string>
   <string name="dialog_add_edit_tile_label_saved_search">Select Saved Search</string>
+  <string name="tile_action_plan_album">Timetable by student ID</string>
   <string name="dialog_add_edit_tile_label_color">Tile Color</string>
   <string name="dialog_add_edit_tile_color_default">Default (theme)</string>
   <string name="dialog_add_edit_tile_color_hue">Hue</string>

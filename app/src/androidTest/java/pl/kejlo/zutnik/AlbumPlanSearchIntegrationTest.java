@@ -1,10 +1,10 @@
 package pl.kejlo.zutnik;
 
 import static androidx.test.espresso.Espresso.onView;
+import static androidx.test.espresso.assertion.ViewAssertions.matches;
 import static androidx.test.espresso.action.ViewActions.click;
 import static androidx.test.espresso.action.ViewActions.closeSoftKeyboard;
 import static androidx.test.espresso.action.ViewActions.replaceText;
-import static androidx.test.espresso.matcher.RootMatchers.isPlatformPopup;
 import static androidx.test.espresso.matcher.ViewMatchers.withId;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
 import static org.junit.Assert.assertEquals;
@@ -14,7 +14,10 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
+import android.widget.EditText;
+import android.widget.Spinner;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -29,6 +32,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
@@ -127,12 +131,11 @@ public class AlbumPlanSearchIntegrationTest {
     }
 
     @Test
-    public void choosingAlbumInThePlanDialogLooksUpTheTypedNumber() throws Exception {
+    public void defaultAlbumCategoryLooksUpTheTypedNumber() throws Exception {
         try (ActivityScenario<MainShellActivity> ignored = ActivityScenario.launch(
                 MainShellActivity.createIntent(context, MainNavHelper.Screen.PLAN))) {
             onView(withId(R.id.btnSearch)).perform(click());
-            onView(withId(R.id.editCategory)).perform(click());
-            onView(withText(R.string.plan_search_cat_album)).inRoot(isPlatformPopup()).perform(click());
+            onView(withId(R.id.editCategory)).check(matches(withText(R.string.plan_search_cat_album)));
             onView(withId(R.id.editQuery)).perform(replaceText(ALBUM), closeSoftKeyboard());
             onView(withText(R.string.plan_search_button)).perform(click());
 
@@ -145,6 +148,81 @@ public class AlbumPlanSearchIntegrationTest {
                 Thread.sleep(25L);
             }
             throw new AssertionError("The plan dialog did not request the entered album from Plan ZUT");
+        }
+    }
+
+    @Test
+    public void savesTypedAlbumDirectlyFromThePlanDialog() {
+        List<PlanRepository.SavedSearch> original = PlanRepository.loadSavedSearches(context);
+        try (ActivityScenario<MainShellActivity> ignored = ActivityScenario.launch(
+                MainShellActivity.createIntent(context, MainNavHelper.Screen.PLAN))) {
+            onView(withId(R.id.btnSearch)).perform(click());
+            onView(withId(R.id.editQuery)).perform(replaceText(ALBUM), closeSoftKeyboard());
+            onView(withId(R.id.btnSaveQuery)).perform(click());
+
+            List<PlanRepository.SavedSearch> saved = PlanRepository.loadSavedSearches(context);
+            assertEquals(original.size() + 1, saved.size());
+            PlanRepository.SavedSearch last = saved.get(saved.size() - 1);
+            assertEquals("album", last.catKey);
+            assertEquals(ALBUM, last.query);
+            assertEquals(ALBUM, last.label);
+        } finally {
+            PlanRepository.saveSavedSearches(context, original);
+        }
+    }
+
+    @Test
+    public void savesAndEditsAnAlbumTileWithoutSavedSearches() throws Exception {
+        List<PlanRepository.SavedSearch> original = PlanRepository.loadSavedSearches(context);
+        PlanRepository.saveSavedSearches(context, Collections.emptyList());
+        AtomicReference<Tile> result = new AtomicReference<>();
+        AtomicReference<AlertDialog> editor = new AtomicReference<>();
+        try (ActivityScenario<MainShellActivity> scenario = ActivityScenario.launch(
+                MainShellActivity.createIntent(context, MainNavHelper.Screen.HOME))) {
+            scenario.onActivity(activity -> {
+                AddEditTileDialog dialog = AddEditTileDialog.newInstance(null);
+                dialog.setListener(result::set);
+                dialog.showNow(activity.getSupportFragmentManager(), "new-album-tile");
+                AlertDialog window = (AlertDialog) dialog.requireDialog();
+                editor.set(window);
+                Spinner actions = window.findViewById(R.id.spinnerAction);
+                String albumAction = window.getContext().getString(R.string.tile_action_plan_album);
+                int position = 0;
+                while (position < actions.getCount() && !albumAction.equals(String.valueOf(actions.getItemAtPosition(position)))) {
+                    position++;
+                }
+                assertTrue("Student ID action is missing from the tile editor", position < actions.getCount());
+                actions.setSelection(position);
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity -> {
+                AlertDialog window = editor.get();
+                EditText album = window.findViewById(R.id.etAlbumNumber);
+                assertTrue(album.isShown());
+                assertFalse(window.findViewById(R.id.spinnerSavedParams).isShown());
+                window.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                assertNull(result.get());
+                assertTrue(window.isShowing());
+                album.setText(ALBUM);
+                window.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            });
+
+            Tile saved = result.get();
+            assertNotNull(saved);
+            assertEquals(editor.get().getContext().getString(R.string.tile_action_plan_album), saved.title);
+            assertEquals(Tile.ACTION_PLAN_SEARCH, saved.actionType);
+            org.json.JSONObject search = new org.json.JSONObject(saved.actionData);
+            assertEquals("album", search.getString("ck"));
+            assertEquals(ALBUM, search.getString("q"));
+
+            scenario.onActivity(activity -> {
+                AddEditTileDialog dialog = AddEditTileDialog.newInstance(saved);
+                dialog.showNow(activity.getSupportFragmentManager(), "edit-album-tile");
+                EditText album = dialog.requireDialog().findViewById(R.id.etAlbumNumber);
+                assertEquals(ALBUM, album.getText().toString());
+            });
+        } finally {
+            PlanRepository.saveSavedSearches(context, original);
         }
     }
 

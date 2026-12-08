@@ -16,18 +16,22 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.DialogFragment;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 public class AddEditTileDialog extends DialogFragment {
 
     public static final String RESULT_KEY = "home_tile_editor_result";
     public static final String RESULT_TILE_JSON = "tile_json";
     private static final String ARG_TILE_JSON = "edited_tile_json";
+    private static final String EDITOR_ACTION_ALBUM = "plan_album";
 
     private Tile tileToEdit;
     private OnTileSavedListener listener;
@@ -67,10 +71,12 @@ public class AddEditTileDialog extends DialogFragment {
         EditText etTitle = view.findViewById(R.id.etTitle);
         EditText etDesc = view.findViewById(R.id.etDesc);
         EditText etUrl = view.findViewById(R.id.etUrl);
+        EditText etAlbumNumber = view.findViewById(R.id.etAlbumNumber);
         Spinner spinnerAction = view.findViewById(R.id.spinnerAction);
         Spinner spinnerSavedParams = view.findViewById(R.id.spinnerSavedParams);
         View containerUrl = view.findViewById(R.id.containerUrl);
         View containerSavedParams = view.findViewById(R.id.containerSavedParams);
+        View containerAlbumNumber = view.findViewById(R.id.containerAlbumNumber);
         TileView tileEditorPreview = view.findViewById(R.id.tileEditorPreview);
         final Runnable[] updateTilePreview = {() -> { }};
 
@@ -214,6 +220,8 @@ public class AddEditTileDialog extends DialogFragment {
         actionValues.add(Tile.ACTION_NEWS_LATEST);
         actionLabels.add(getString(R.string.tile_action_plan_search));
         actionValues.add(Tile.ACTION_PLAN_SEARCH);
+        actionLabels.add(getString(R.string.tile_action_plan_album));
+        actionValues.add(EDITOR_ACTION_ALBUM);
         actionLabels.add(getString(R.string.tile_action_useful));
         actionValues.add("useful"); // Mapped later
         actionLabels.add(getString(R.string.tile_action_about));
@@ -240,6 +248,7 @@ public class AddEditTileDialog extends DialogFragment {
             previewTile.actionType = selectedAction >= 0 && selectedAction < actionValues.size()
                     ? actionValues.get(selectedAction)
                     : Tile.ACTION_PLAN;
+            if (EDITOR_ACTION_ALBUM.equals(previewTile.actionType)) previewTile.actionType = Tile.ACTION_PLAN_SEARCH;
             previewTile.color = selectedColor;
             previewTile.titleResId = 0;
             previewTile.descResId = 0;
@@ -280,16 +289,9 @@ public class AddEditTileDialog extends DialogFragment {
             @Override
             public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
                 String val = actionValues.get(position);
-                if (Tile.ACTION_URL.equals(val)) {
-                    containerUrl.setVisibility(View.VISIBLE);
-                    containerSavedParams.setVisibility(View.GONE);
-                } else if (Tile.ACTION_PLAN_SEARCH.equals(val)) {
-                    containerUrl.setVisibility(View.GONE);
-                    containerSavedParams.setVisibility(View.VISIBLE);
-                } else {
-                    containerUrl.setVisibility(View.GONE);
-                    containerSavedParams.setVisibility(View.GONE);
-                }
+                containerUrl.setVisibility(Tile.ACTION_URL.equals(val) ? View.VISIBLE : View.GONE);
+                containerSavedParams.setVisibility(Tile.ACTION_PLAN_SEARCH.equals(val) ? View.VISIBLE : View.GONE);
+                containerAlbumNumber.setVisibility(EDITOR_ACTION_ALBUM.equals(val) ? View.VISIBLE : View.GONE);
                 updateTilePreview[0].run();
             }
 
@@ -335,31 +337,30 @@ public class AddEditTileDialog extends DialogFragment {
                     currentType = "about";
             }
 
-            int selIndex = actionValues.indexOf(currentType);
-            if (selIndex >= 0) {
-                spinnerAction.setSelection(selIndex);
-            }
-
             if (Tile.ACTION_URL.equals(currentType)) {
-                containerUrl.setVisibility(View.VISIBLE);
                 etUrl.setText(tileToEdit.actionData);
-            } else if (Tile.ACTION_PLAN_SEARCH.equals(currentType)) {
-                containerSavedParams.setVisibility(View.VISIBLE);
-                // Try to match actionData to saved search
+            } else if (Tile.ACTION_PLAN_SEARCH.equals(currentType) && tileToEdit.actionData != null) {
                 try {
                     org.json.JSONObject o = new org.json.JSONObject(tileToEdit.actionData);
                     String key = o.optString("ck");
                     String q = o.optString("q");
-                    for (int i = 0; i < savedSearches.size(); i++) {
-                        PlanRepository.SavedSearch s = savedSearches.get(i);
-                        if (s.catKey.equals(key) && s.query.equals(q)) {
-                            spinnerSavedParams.setSelection(i);
-                            break;
+                    if (PlanRepository.isAlbumSearchCategory(key)) {
+                        currentType = EDITOR_ACTION_ALBUM;
+                        etAlbumNumber.setText(q);
+                    } else {
+                        for (int i = 0; i < savedSearches.size(); i++) {
+                            PlanRepository.SavedSearch s = savedSearches.get(i);
+                            if (s.catKey.equals(key) && s.query.equals(q)) {
+                                spinnerSavedParams.setSelection(i);
+                                break;
+                            }
                         }
                     }
-                } catch (Exception ignored) {
+                } catch (org.json.JSONException ignored) {
                 }
             }
+            int selIndex = actionValues.indexOf(currentType);
+            if (selIndex >= 0) spinnerAction.setSelection(selIndex);
         } else {
             builder.setTitle(R.string.dialog_add_edit_tile_title_new);
             android.graphics.Color.colorToHSV(themeDefaultColor, hsv);
@@ -372,70 +373,72 @@ public class AddEditTileDialog extends DialogFragment {
 
         updateTilePreview[0].run();
 
-        builder.setView(view)
-                .setPositiveButton(R.string.dialog_add_edit_tile_btn_save, (dialog, id) -> {
-                    String title = etTitle.getText().toString();
-                    String desc = etDesc.getText().toString();
-                    int pos = spinnerAction.getSelectedItemPosition();
-                    String type = actionValues.get(pos);
-                    String data = null;
+        AlertDialog dialog = builder.setView(view)
+                .setPositiveButton(R.string.dialog_add_edit_tile_btn_save, null)
+                .setNegativeButton(R.string.dialog_add_edit_tile_btn_cancel, null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+            int position = spinnerAction.getSelectedItemPosition();
+            if (position == Spinner.INVALID_POSITION) return;
+            String type = actionValues.get(position);
+            String title = etTitle.getText().toString();
+            String data = null;
 
-                    if (Tile.ACTION_URL.equals(type)) {
-                        data = etUrl.getText().toString();
-                    } else if (Tile.ACTION_PLAN_SEARCH.equals(type)) {
-                        int savedPos = spinnerSavedParams.getSelectedItemPosition();
-                        if (savedPos >= 0 && savedPos < savedSearches.size()) {
-                            PlanRepository.SavedSearch s = savedSearches.get(savedPos);
-                            try {
-                                org.json.JSONObject o = new org.json.JSONObject();
-                                o.put("ck", s.catKey);
-                                o.put("q", s.query);
-                                o.put("lbl", s.label);
-                                data = o.toString();
-                            } catch (Exception ignored) {
-                            }
-                        } else {
-                            if (savedSearches.isEmpty()) {
-                                Toast.makeText(getContext(), R.string.dialog_add_edit_tile_toast_no_saved_searches,
-                                        Toast.LENGTH_SHORT).show();
-                            }
-                        }
-                    } else if ("useful".equals(type)) {
-                        type = Tile.ACTION_ACTIVITY;
-                        data = "pl.kejlo.zutnik.UsefulLinksActivity";
-                    } else if ("about".equals(type)) {
-                        type = Tile.ACTION_ACTIVITY;
-                        data = "pl.kejlo.zutnik.AboutActivity";
-                    }
+            if (Tile.ACTION_URL.equals(type)) {
+                data = etUrl.getText().toString();
+            } else if (EDITOR_ACTION_ALBUM.equals(type)) {
+                String album = etAlbumNumber.getText().toString().trim();
+                if (!PlanRepository.isValidSearchAlbum(album)) {
+                    etAlbumNumber.setError(getString(R.string.plan_search_invalid_album));
+                    etAlbumNumber.requestFocus();
+                    return;
+                }
+                type = Tile.ACTION_PLAN_SEARCH;
+                if (title.trim().isEmpty()) title = getString(R.string.tile_action_plan_album);
+                data = encodePlanSearch("album", album, album);
+            } else if (Tile.ACTION_PLAN_SEARCH.equals(type)) {
+                int savedPosition = spinnerSavedParams.getSelectedItemPosition();
+                if (savedPosition < 0 || savedPosition >= savedSearches.size()) {
+                    Toast.makeText(requireContext(), R.string.dialog_add_edit_tile_toast_no_saved_searches,
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                PlanRepository.SavedSearch saved = savedSearches.get(savedPosition);
+                data = encodePlanSearch(saved.catKey, saved.query, saved.label);
+            } else if ("useful".equals(type)) {
+                type = Tile.ACTION_ACTIVITY;
+                data = "pl.kejlo.zutnik.UsefulLinksActivity";
+            } else if ("about".equals(type)) {
+                type = Tile.ACTION_ACTIVITY;
+                data = "pl.kejlo.zutnik.AboutActivity";
+            }
 
-                    if (tileToEdit != null) {
-                        tileToEdit.title = title;
-                        tileToEdit.description = desc;
-                        tileToEdit.actionType = type;
-                        tileToEdit.actionData = data;
-                        tileToEdit.color = selectedColor; // Update color
+            Tile tile = tileToEdit;
+            if (tile == null) {
+                tile = new Tile();
+                tile.id = System.currentTimeMillis();
+                tile.colSpan = 2;
+                tile.rowSpan = 2;
+            }
+            tile.title = title;
+            tile.description = etDesc.getText().toString();
+            tile.actionType = type;
+            tile.actionData = data;
+            tile.color = selectedColor;
+            tile.titleResId = 0;
+            tile.descResId = 0;
+            publishResult(tile);
+            dialog.dismiss();
+        }));
+        return dialog;
+    }
 
-                        // Clear Localization IDs as user provided manual overrides
-                        tileToEdit.titleResId = 0;
-                        tileToEdit.descResId = 0;
-
-                        publishResult(tileToEdit);
-                    } else {
-                        Tile t = new Tile();
-                        t.id = System.currentTimeMillis();
-                        t.title = title;
-                        t.description = desc;
-                        t.actionType = type;
-                        t.actionData = data;
-                        t.color = selectedColor; // Set color
-                        t.colSpan = 2; // Default size 2x2
-                        t.rowSpan = 2;
-                        publishResult(t);
-                    }
-                })
-                .setNegativeButton(R.string.dialog_add_edit_tile_btn_cancel, (dialog, id) -> dialog.dismiss());
-
-        return builder.create();
+    private static String encodePlanSearch(String category, String query, String label) {
+        Map<String, String> parameters = new LinkedHashMap<>();
+        parameters.put("ck", category);
+        parameters.put("q", query);
+        parameters.put("lbl", label);
+        return new org.json.JSONObject(parameters).toString();
     }
 
     private void restoreEditedTileFromArguments() {
