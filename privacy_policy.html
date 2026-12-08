@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="cdn-preserve-title" content="true">
+<meta name="description" content="Polityka prywatności aplikacji ZUTnik na Androida. Logowanie przez USOS, plan zajęć, dane lokalne i kontakt.">
+<title>Polityka prywatności — ZUTnik</title>
+<style>
+  /* CDN dodaje /cdn-script.js automatycznie. Bez skryptu dokument pozostaje czytelny. */
+  body.zutnik-policy-page {
+    display: flow-root;
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg, #f5f6fa);
+    color: var(--text, #272b3c);
+    font: 17px/1.75 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  #zutnik-policy,
+  #zutnik-policy * {
+    box-sizing: border-box;
+  }
+  #zutnik-policy {
+    width: calc(100% - 40px);
+    max-width: 800px;
+    margin: 48px auto;
+    padding: 36px;
+    border: 1px solid var(--border, #e1e4ef);
+    border-radius: var(--radius, 18px);
+    background: var(--bg-card, #ffffff);
+    color: var(--text, #272b3c);
+    overflow-wrap: anywhere;
+  }
+  #zutnik-policy h1 {
+    margin: 0 0 20px;
+    color: inherit;
+    font-size: clamp(1.75rem, 4vw, 2.1rem);
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.025em;
+  }
+  #zutnik-policy p {
+    margin: 20px 0 0;
+    font-size: 17px;
+    line-height: 1.75;
+  }
+  #zutnik-policy .policy-meta {
+    margin-top: 0;
+    color: var(--text-muted, #646b80);
+    font-size: 14px;
+  }
+  #zutnik-policy a {
+    color: var(--accent, #4652af);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  [data-theme="dark"] #zutnik-policy a {
+    color: var(--accent-hover, #aab4ff);
+  }
+  #zutnik-policy a:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 4px;
+    border-radius: 2px;
+  }
+  @media (max-width: 600px) {
+    #zutnik-policy {
+      width: calc(100% - 32px);
+      margin: 24px auto;
+      padding: 24px 20px;
+    }
+  }
+  @media print {
+    body.zutnik-policy-page,
+    #zutnik-policy {
+      background: #ffffff;
+      color: #000000;
+    }
+    #zutnik-policy {
+      width: 100%;
+      max-width: none;
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+    #zutnik-policy a,
+    #zutnik-policy .policy-meta {
+      color: #000000;
+    }
+    body.zutnik-policy-page .sidebar,
+    body.zutnik-policy-page .scroll-top {
+      display: none !important;
+    }
+  }
+</style>
+</head>
+<body class="zutnik-policy-page">
+<main id="zutnik-policy" aria-labelledby="policy-title">
+  <h1 id="policy-title">Polityka prywatności ZUTnika</h1>
+  <p class="policy-meta">Aktualizacja z <time datetime="2026-12-07">7 grudnia 2026 r.</time><br>Twórcą aplikacji jest Kejlo. W sprawach prywatności napisz na <a href="mailto:kejlo@endozero.pl">kejlo@endozero.pl</a>.</p>
+
+  <p>ZUTnik to niezależna aplikacja na Androida, bez reklam i narzędzi analitycznych. Logujesz się na stronie USOS uczelni. ZUTnik otrzymuje token dostępu zamiast hasła. Korzysta z niego, by pobrać profil, informacje o studiach, plan, oceny i dane o opłatach z USOS ZUT.</p>
+
+  <p>Aplikacja łączy się z serwisami ZUT przez HTTPS. Przy wyszukiwaniu planu po numerze albumu wysyła ten numer bezpośrednio do plan.zut.edu.pl. Serwisy uczelni otrzymują adres IP połączenia i dane potrzebne do obsługi zapytania. Dane pobrane z uczelni, zapisane wyszukiwania, ustawienia, własne wydarzenia i dane obecności aplikacja zapisuje na urządzeniu. Token dostępu jest szyfrowany z użyciem Android Keystore.</p>
+
+  <p>Możesz zezwolić na powiadomienia i dostęp do kalendarza w celu eksportu zajęć. Jeśli wybrany kalendarz się synchronizuje, zapisane wydarzenia mogą trafić do jego dostawcy. Uprawnienia możesz cofnąć w ustawieniach Androida. Aktualizacje i opinie obsługuje Google Play.</p>
+
+  <p>Wylogowanie usuwa zapisany token i dane sesji. Aby usunąć wszystkie dane lokalne ZUTnika, wyczyść dane aplikacji w ustawieniach Androida lub ją odinstaluj. Wyeksportowane pliki i wydarzenia w kalendarzu usuń osobno.</p>
+</main>
+</body>
+</html>

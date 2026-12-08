@@ -253,7 +253,7 @@
   <string name="usos_search_invalid_id">Nieprawidłowy wybór. Wybierz wynik z podpowiedzi.</string>
   <string name="usos_search_range_too_wide">Wybierz zakres obejmujący najwyżej sześć tygodni zajęć.</string>
   <string name="plan_widget_sync_required">Brak pobranego planu. Odśwież widżet lub otwórz plan zajęć.</string>
-  <string name="plan_search_album_no_autocomplete">Wpisz numer albumu i naciśnij Szukaj</string>
+  <string name="plan_search_album_no_autocomplete">Wpisz numer albumu, aby wyszukać lub zapisać plan.</string>
   <string name="plan_search_invalid_album">Wpisz numer albumu składający się z 1–12 cyfr.</string>
   <string name="plan_search_album_unavailable">Nie udało się pobrać planu z Plan ZUT. Spróbuj ponownie za chwilę.</string>
   <string name="plan_search_type_to_search">Zacznij pisać, aby zobaczyć podpowiedzi…</string>
@@ -596,6 +596,7 @@
   <string name="dialog_add_edit_tile_label_url_section">Adres URL (https://…)</string>
   <string name="dialog_add_edit_tile_hint_url">https://google.com</string>
   <string name="dialog_add_edit_tile_label_saved_search">Wybierz Zapisane Wyszukiwanie</string>
+  <string name="tile_action_plan_album">Plan po numerze albumu</string>
   <string name="dialog_add_edit_tile_label_color">Kolor Kafelka</string>
   <string name="dialog_add_edit_tile_color_default">Domyślny (motyw)</string>
   <string name="dialog_add_edit_tile_color_custom">Własny kolor</string>
