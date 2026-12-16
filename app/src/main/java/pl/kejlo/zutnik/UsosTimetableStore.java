@@ -1706,12 +1706,14 @@ public final class UsosTimetableStore {
         mainHandler.post(() -> {
             if (!isCurrent()) return;
             AppWidgetManager manager = AppWidgetManager.getInstance(context);
-            int[] ids = manager.getAppWidgetIds(new ComponentName(context, PlanDayWidgetProvider.class));
-            if (ids.length == 0) return;
-            // ACTION_REFRESH is the provider's public cache-only update entry point.
-            context.sendBroadcast(new Intent(context, PlanDayWidgetProvider.class)
-                    .setAction(PlanDayWidgetProvider.ACTION_REFRESH)
-                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids));
+            for (Class<?> provider : PlanDayWidgetHelper.PROVIDERS) {
+                int[] ids = manager.getAppWidgetIds(new ComponentName(context, provider));
+                if (ids.length == 0) continue;
+                // ACTION_REFRESH is the providers' public cache-only update entry point.
+                context.sendBroadcast(new Intent(context, provider)
+                        .setAction(PlanDayWidgetProvider.ACTION_REFRESH)
+                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids));
+            }
         });
     }
 

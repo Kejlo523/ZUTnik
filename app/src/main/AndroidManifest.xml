@@ -103,6 +103,45 @@
                 android:resource="@xml/widget_plan_day_info" />
         </receiver>
 
+        <receiver
+            android:name=".PlanCountdownWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_countdown_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_plan_countdown_info" />
+        </receiver>
+
+        <receiver
+            android:name=".PlanTimelineWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_timeline_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_plan_timeline_info" />
+        </receiver>
+
+        <receiver
+            android:name=".PlanTilesWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_tiles_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_plan_tiles_info" />
+        </receiver>
+
         <service
             android:name=".PlanDayWidgetService"
             android:permission="android.permission.BIND_REMOTEVIEWS"

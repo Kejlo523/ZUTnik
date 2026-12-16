@@ -174,19 +174,55 @@ public final class PlanDayWidgetHelper {
     private static void scheduleRefreshExpiry(Context context, long expiresAt) {
         AlarmManager manager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (manager == null) return;
-        Intent intent = new Intent(context, PlanDayWidgetProvider.class)
-                .setAction(PlanDayWidgetProvider.ACTION_REFRESH)
-                .setData(Uri.parse("zutnik://plan-widget/refresh-expiry"));
-        PendingIntent pending = PendingIntent.getBroadcast(context, 1, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        // The launcher retains RemoteViews after process death; this redraw survives it too.
-        // It reads cache only, including when the normal periodic widget timer is disabled.
-        manager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, expiresAt + 1000L, pending);
+        for (Class<?> provider : PROVIDERS) {
+            Intent intent = new Intent(context, provider)
+                    .setAction(PlanDayWidgetProvider.ACTION_REFRESH)
+                    .setData(Uri.parse("zutnik://plan-widget/refresh-expiry"));
+            PendingIntent pending = PendingIntent.getBroadcast(context, 1, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            // The launcher retains RemoteViews after process death; this redraw survives it too.
+            // It reads cache only, including when the normal periodic widget timer is disabled.
+            manager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, expiresAt + 1000L, pending);
+        }
     }
 
-    private static void redraw(Context context) {
-        context.sendBroadcast(new Intent(context, PlanDayWidgetProvider.class)
-                .setAction(PlanDayWidgetProvider.ACTION_REFRESH));
+    static final Class<?>[] PROVIDERS = {
+            PlanDayWidgetProvider.class,
+            PlanCountdownWidgetProvider.class,
+            PlanTimelineWidgetProvider.class,
+            PlanTilesWidgetProvider.class,
+    };
+
+    /** Cache-only redraw of every plan widget style. */
+    static void redraw(Context context) {
+        for (Class<?> provider : PROVIDERS) {
+            context.sendBroadcast(new Intent(context, provider)
+                    .setAction(PlanDayWidgetProvider.ACTION_REFRESH));
+        }
+    }
+
+    static String shortType(String typeLabel, String typeClass) {
+        String value = typeLabel != null ? typeLabel.trim().toLowerCase(java.util.Locale.ROOT) : "";
+        if (value.contains("labor")) return "L";
+        if (value.contains("wyk") || value.contains("lecture")) return "W";
+        if (value.contains("ćw") || value.contains("cw") || value.contains("aud")) return "Ć";
+        if (value.contains("projekt")) return "P";
+        if (value.contains("semin")) return "S";
+        String fallback = typeClass != null ? typeClass.trim().toUpperCase(java.util.Locale.ROOT) : "";
+        return fallback.length() > 2 ? fallback.substring(0, 2) : fallback;
+    }
+
+    static String compactTitle(String title, String type) {
+        String value = title != null ? title.trim() : "";
+        if (type == null || type.isEmpty()) {
+            return value;
+        }
+        String suffix = " (" + type + ")";
+        if (value.length() >= suffix.length()
+                && value.regionMatches(true, value.length() - suffix.length(), suffix, 0, suffix.length())) {
+            return value.substring(0, value.length() - suffix.length()).trim();
+        }
+        return value;
     }
 
     public static final class RefreshWorker extends Worker {
