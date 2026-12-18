@@ -4,4 +4,6 @@
     <dimen name="tile_editor_preview_height">178dp</dimen>
     <dimen name="tile_editor_tile_width">180dp</dimen>
     <dimen name="tile_editor_tile_height">158dp</dimen>
+    <dimen name="widget_corner_radius">24dp</dimen>
+    <dimen name="widget_tile_radius">18dp</dimen>
 </resources>

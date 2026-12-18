@@ -115,8 +115,8 @@ public class PlanDayWidgetService extends RemoteViewsService {
             PlanRepository.PlanEventUi ev = snapshot.get(position);
             RemoteViews rv = new RemoteViews(context.getPackageName(), R.layout.widget_plan_day_item_glass);
 
-            String type = shortType(ev.typeLabel, ev.typeClass);
-            rv.setTextViewText(R.id.itemTitle, compactTitle(ev.title, type));
+            String type = PlanDayWidgetHelper.shortType(ev.typeLabel, ev.typeClass);
+            rv.setTextViewText(R.id.itemTitle, PlanDayWidgetHelper.compactTitle(ev.title, type));
 
             // Apply Theme Text Color
             int textColorPrimary = context.getColor(R.color.glass_text_primary); // Default White
@@ -152,30 +152,6 @@ public class PlanDayWidgetService extends RemoteViewsService {
             rv.setOnClickFillInIntent(R.id.itemRoot, fillIntent);
 
             return rv;
-        }
-
-        private String compactTitle(String title, String type) {
-            String value = title != null ? title.trim() : "";
-            if (type == null || type.isEmpty()) {
-                return value;
-            }
-            String suffix = " (" + type + ")";
-            if (value.length() >= suffix.length()
-                    && value.regionMatches(true, value.length() - suffix.length(), suffix, 0, suffix.length())) {
-                return value.substring(0, value.length() - suffix.length()).trim();
-            }
-            return value;
-        }
-
-        private String shortType(String typeLabel, String typeClass) {
-            String value = typeLabel != null ? typeLabel.trim().toLowerCase(java.util.Locale.ROOT) : "";
-            if (value.contains("labor")) return "L";
-            if (value.contains("wyk") || value.contains("lecture")) return "W";
-            if (value.contains("ćw") || value.contains("cw") || value.contains("aud")) return "Ć";
-            if (value.contains("projekt")) return "P";
-            if (value.contains("semin")) return "S";
-            String fallback = typeClass != null ? typeClass.trim().toUpperCase(java.util.Locale.ROOT) : "";
-            return fallback.length() > 2 ? fallback.substring(0, 2) : fallback;
         }
 
         @Override
