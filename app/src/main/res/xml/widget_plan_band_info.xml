@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/plan_widget_band_description"
+    android:initialLayout="@layout/widget_plan_band"
+    android:minWidth="200dp"
+    android:minHeight="90dp"
+    android:previewLayout="@layout/widget_plan_band_preview"
+    android:previewImage="@mipmap/ic_zut_logo_round"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellWidth="3"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />

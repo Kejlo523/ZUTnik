@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plan_widget_live_label">Наживо</string>
+    <string name="plan_widget_live_description">Розклад дня з перебігом поточного заняття</string>
+    <string name="plan_widget_band_label">Смуга ZUT</string>
+    <string name="plan_widget_band_description">Розклад дня з бірюзовим заголовком ZUT</string>
+    <string name="plan_widget_graphite_label">Графіт</string>
+    <string name="plan_widget_graphite_description">Список занять у темних кольорах</string>
+    <string name="plan_widget_rail_label">Шкала</string>
+    <string name="plan_widget_rail_description">Шкала занять із часом початку та завершення</string>
+    <string name="plan_widget_pastel_label">Пастель</string>
+    <string name="plan_widget_pastel_description">Заняття в пастельних кольорах із позначками контрольних</string>
+    <string name="plan_widget_now">ЗАРАЗ</string>
+    <string name="plan_widget_now_lower">зараз</string>
+    <string name="plan_widget_in_progress_remaining">Заняття триває · залишилося %1$s</string>
+</resources>

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plan_widget_live_label">Na żywo</string>
+    <string name="plan_widget_live_description">Plan dnia z postępem bieżących zajęć</string>
+    <string name="plan_widget_band_label">Pasmo ZUT</string>
+    <string name="plan_widget_band_description">Plan dnia z turkusowym nagłówkiem ZUT</string>
+    <string name="plan_widget_graphite_label">Grafit</string>
+    <string name="plan_widget_graphite_description">Lista zajęć w ciemnej kolorystyce</string>
+    <string name="plan_widget_rail_label">Szyna</string>
+    <string name="plan_widget_rail_description">Oś zajęć z godzinami rozpoczęcia i zakończenia</string>
+    <string name="plan_widget_pastel_label">Pastel</string>
+    <string name="plan_widget_pastel_description">Zajęcia w pastelowych kolorach z oznaczeniami kolokwiów</string>
+    <string name="plan_widget_now">TERAZ</string>
+    <string name="plan_widget_now_lower">teraz</string>
+    <string name="plan_widget_in_progress_remaining">Zajęcia w trakcie · jeszcze %1$s</string>
+    <string name="plan_widget_preview_count" translatable="false">4 zajęcia</string>
+    <string name="plan_widget_preview_date" translatable="false">15 grudnia</string>
+    <string name="plan_widget_preview_end_1" translatable="false">11:45</string>
+    <string name="plan_widget_preview_end_2" translatable="false">13:45</string>
+    <string name="plan_widget_preview_end_3" translatable="false">15:45</string>
+    <string name="plan_widget_preview_rail_room_1" translatable="false">Sala WI2-215 · teraz</string>
+    <string name="plan_widget_preview_rail_room_2" translatable="false">Sala WI1-125</string>
+    <string name="plan_widget_preview_rail_room_3" translatable="false">Sala WI2-022</string>
+    <string name="plan_widget_preview_range_1" translatable="false">10:15–11:45</string>
+    <string name="plan_widget_preview_range_2" translatable="false">12:15–13:45</string>
+    <string name="plan_widget_preview_range_3" translatable="false">14:15–15:45</string>
+    <string name="plan_widget_preview_room_1" translatable="false">Sala WI2-215 · gr. L3</string>
+    <string name="plan_widget_preview_room_2" translatable="false">Sala WI1-125</string>
+    <string name="plan_widget_preview_room_3" translatable="false">Sala WI2-022 · gr. A2</string>
+    <string name="plan_widget_preview_start_1" translatable="false">10:15</string>
+    <string name="plan_widget_preview_start_2" translatable="false">12:15</string>
+    <string name="plan_widget_preview_start_3" translatable="false">14:15</string>
+    <string name="plan_widget_preview_title_1" translatable="false">Programowanie obiektowe</string>
+    <string name="plan_widget_preview_title_2" translatable="false">Transmisja danych</string>
+    <string name="plan_widget_preview_title_3" translatable="false">Matematyka II</string>
+</resources>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plan_widget_live_label">Vive</string>
+    <string name="plan_widget_live_description">Taga horaro kun progreso de la nuna leciono</string>
+    <string name="plan_widget_band_label">Bendo ZUT</string>
+    <string name="plan_widget_band_description">Taga horaro kun turkisa kaplinio de ZUT</string>
+    <string name="plan_widget_graphite_label">Grafito</string>
+    <string name="plan_widget_graphite_description">Listo de lecionoj en malhelaj koloroj</string>
+    <string name="plan_widget_rail_label">Tempolinio</string>
+    <string name="plan_widget_rail_description">Tempolinio kun komencaj kaj finaj horoj</string>
+    <string name="plan_widget_pastel_label">Pastelo</string>
+    <string name="plan_widget_pastel_description">Lecionoj en pastelaj koloroj kun testaj markiloj</string>
+    <string name="plan_widget_now">NUN</string>
+    <string name="plan_widget_now_lower">nun</string>
+    <string name="plan_widget_in_progress_remaining">Leciono okazas · restas %1$s</string>
+</resources>

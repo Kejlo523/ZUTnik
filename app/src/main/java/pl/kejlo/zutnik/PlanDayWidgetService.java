@@ -2,12 +2,17 @@ package pl.kejlo.zutnik;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import android.os.Binder;
 import android.util.Log;
+import android.view.View;
 import android.widget.RemoteViews;
 import android.widget.RemoteViewsService;
 
+import androidx.core.graphics.ColorUtils;
+
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -21,7 +26,7 @@ public class PlanDayWidgetService extends RemoteViewsService {
 
     @Override
     public RemoteViewsFactory onGetViewFactory(Intent intent) {
-        return new PlanDayFactory(getApplicationContext(), intent);
+        return new PlanDayFactory(LocaleManager.wrap(getApplicationContext()), intent);
     }
 
     static class PlanDayFactory implements RemoteViewsFactory {
@@ -29,12 +34,14 @@ public class PlanDayWidgetService extends RemoteViewsService {
         private final Context context;
         private volatile List<PlanRepository.PlanEventUi> events = Collections.emptyList();
         private final String owner;
+        private final PlanWidgetStyle style;
         private LocalDate targetDate;
 
         PlanDayFactory(Context context, Intent intent) {
             this.context = context;
             String requestedOwner = intent != null ? intent.getStringExtra(PlanDayWidgetHelper.EXTRA_OWNER) : null;
             owner = requestedOwner != null ? requestedOwner : PlanDayWidgetHelper.owner(context);
+            style = PlanWidgetStyle.from(intent != null ? intent.getStringExtra(PlanDayWidgetProvider.EXTRA_STYLE) : null);
             updateDateFromIntent(intent);
         }
 
@@ -112,46 +119,8 @@ public class PlanDayWidgetService extends RemoteViewsService {
             if (!isCurrentOwner() || position < 0 || position >= snapshot.size())
                 return null;
 
-            PlanRepository.PlanEventUi ev = snapshot.get(position);
-            RemoteViews rv = new RemoteViews(context.getPackageName(), R.layout.widget_plan_day_item_glass);
-
-            String type = PlanDayWidgetHelper.shortType(ev.typeLabel, ev.typeClass);
-            rv.setTextViewText(R.id.itemTitle, PlanDayWidgetHelper.compactTitle(ev.title, type));
-
-            // Apply Theme Text Color
-            int textColorPrimary = context.getColor(R.color.glass_text_primary); // Default White
-            int textColorSecondary = context.getColor(R.color.glass_text_secondary);
-
-            rv.setTextColor(R.id.itemTitle, textColorPrimary);
-            rv.setTextColor(R.id.itemTime, textColorSecondary);
-            rv.setTextColor(R.id.itemRoom, textColorSecondary);
-            rv.setTextColor(R.id.itemType, textColorSecondary);
-
-            String start = ev.startStr != null ? ev.startStr : "";
-            String end = ev.endStr != null ? ev.endStr : "";
-            rv.setTextViewText(R.id.itemTime, start + " - " + end);
-            rv.setTextViewText(R.id.itemType, type);
-
-            String roomStr = "";
-            if (ev.room != null && !ev.room.trim().isEmpty()) {
-                roomStr = context.getString(R.string.plan_widget_room_format, ev.room.trim());
-            }
-            if (ev.group != null && !ev.group.trim().isEmpty()) {
-                String group = context.getString(R.string.plan_widget_group_format, ev.group.trim());
-                roomStr += (roomStr.isEmpty() ? "" : "  ·  ") + group;
-            }
-
-            rv.setTextViewText(R.id.itemRoom, roomStr);
-
-            int color = ThemeManager.resolveEventColor(context, ev.typeClass);
-            rv.setInt(R.id.itemColorStrip, "setBackgroundColor", color);
-
-            Intent fillIntent = new Intent();
-            fillIntent.putExtra("currentDate", targetDate.toString());
-            fillIntent.putExtra("viewMode", "day");
-            rv.setOnClickFillInIntent(R.id.itemRoot, fillIntent);
-
-            return rv;
+            return buildRow(context, style, snapshot.get(position), targetDate, LocalDateTime.now(),
+                    position == 0, position == snapshot.size() - 1);
         }
 
         @Override
@@ -172,6 +141,110 @@ public class PlanDayWidgetService extends RemoteViewsService {
         @Override
         public boolean hasStableIds() {
             return false;
+        }
+    }
+
+    static RemoteViews buildRow(Context context, PlanWidgetStyle style, PlanRepository.PlanEventUi event,
+            LocalDate date, LocalDateTime now, boolean first, boolean last) {
+        RemoteViews row = new RemoteViews(context.getPackageName(), style.itemLayout);
+        int minutes = now.getHour() * 60 + now.getMinute();
+        boolean current = date.equals(now.toLocalDate()) && event.startMin <= minutes && minutes < event.endMin;
+        int color = ThemeManager.resolveEventColor(context, event.typeClass);
+        String room = trimmed(event.room);
+        String group = trimmed(event.group);
+        String place = joinDot(
+                room.isEmpty() ? "" : context.getString(R.string.plan_widget_room_format, room),
+                group.isEmpty() ? "" : context.getString(R.string.plan_widget_group_format, group));
+        String type = event.isCustomEvent ? "" : PlanDayWidgetHelper.shortType(event.typeLabel, event.typeClass);
+
+        row.setTextViewText(R.id.itemTitle, PlanDayWidgetHelper.compactTitle(event.title, type));
+        if (style != PlanWidgetStyle.RAIL) {
+            row.setTextViewText(R.id.itemType, type);
+        }
+        String start = trimmed(event.startStr);
+        String end = trimmed(event.endStr);
+        if (style == PlanWidgetStyle.LIVE || style == PlanWidgetStyle.GRAPHITE) {
+            row.setTextViewText(R.id.itemTime, end.isEmpty() ? start : start + "–" + end);
+        } else {
+            row.setTextViewText(R.id.itemTime, start);
+            row.setTextViewText(R.id.itemTimeEnd, end);
+        }
+        if (style == PlanWidgetStyle.RAIL && current) {
+            place = joinDot(place, context.getString(R.string.plan_widget_now_lower));
+        }
+        row.setTextViewText(R.id.itemRoom, place);
+        row.setViewVisibility(R.id.itemRoom, place.isEmpty() ? View.GONE : View.VISIBLE);
+
+        switch (style) {
+            case LIVE:
+                row.setInt(R.id.itemRoot, "setBackgroundResource",
+                        current ? R.drawable.bg_widget_live_row_now : R.drawable.bg_widget_live_row);
+                row.setInt(R.id.itemStrip, "setColorFilter", color);
+                bindPill(context, row, event, current, true);
+                row.setViewVisibility(R.id.itemProgress, current ? View.VISIBLE : View.GONE);
+                if (current) row.setProgressBar(R.id.itemProgress, event.endMin - event.startMin,
+                        minutes - event.startMin, false);
+                break;
+            case GRAPHITE:
+                row.setInt(R.id.itemRoot, "setBackgroundResource",
+                        current ? R.drawable.bg_widget_graphite_row_now : R.drawable.bg_widget_graphite_row);
+                row.setInt(R.id.itemStrip, "setColorFilter", color);
+                bindPill(context, row, event, current, false);
+                break;
+            case BAND:
+                row.setInt(R.id.itemRoot, "setBackgroundResource",
+                        current ? R.drawable.bg_widget_band_row_now : R.drawable.bg_widget_band_row);
+                tintType(row, color);
+                break;
+            case RAIL:
+                row.setInt(R.id.itemNodeRing, "setColorFilter", color);
+                row.setInt(R.id.itemNode, "setColorFilter", context.getColor(
+                        current ? R.color.widget_teal_accent : R.color.glass_bg_start));
+                row.setViewVisibility(R.id.itemHalo, current ? View.VISIBLE : View.GONE);
+                row.setViewVisibility(R.id.itemRailTop, first ? View.INVISIBLE : View.VISIBLE);
+                row.setViewVisibility(R.id.itemRailBottom, last ? View.INVISIBLE : View.VISIBLE);
+                row.setViewVisibility(R.id.itemDivider, last ? View.INVISIBLE : View.VISIBLE);
+                break;
+            case PASTEL:
+                int background = context.getColor(R.color.glass_bg_start) | 0xFF000000;
+                row.setInt(R.id.itemBg, "setColorFilter",
+                        ColorUtils.blendARGB(background, color, current ? 0.38f : 0.22f));
+                tintType(row, color);
+                bindPill(context, row, event, current, false);
+                break;
+        }
+
+        Intent fill = new Intent().putExtra("currentDate", date.toString()).putExtra("viewMode", "day");
+        row.setOnClickFillInIntent(R.id.itemRoot, fill);
+        return row;
+    }
+
+    private static String trimmed(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    private static String joinDot(String first, String second) {
+        if (first.isEmpty()) return second;
+        if (second.isEmpty()) return first;
+        return first + " · " + second;
+    }
+
+    private static void tintType(RemoteViews row, int color) {
+        row.setInt(R.id.itemTypeBg, "setColorFilter", color);
+        row.setTextColor(R.id.itemType, ColorUtils.calculateLuminance(color) > 0.18
+                ? Color.rgb(23, 32, 38) : Color.WHITE);
+    }
+
+    private static void bindPill(Context context, RemoteViews row, PlanRepository.PlanEventUi event,
+            boolean current, boolean teal) {
+        String badge = PlanWidgetSnapshot.badge(context, event);
+        boolean showCurrent = badge.isEmpty() && current;
+        if (showCurrent) badge = context.getString(R.string.plan_widget_now);
+        row.setViewVisibility(R.id.itemPill, badge.isEmpty() ? View.GONE : View.VISIBLE);
+        if (!badge.isEmpty()) {
+            row.setTextViewText(R.id.itemPill, badge);
+            row.setInt(R.id.itemPill, "setBackgroundResource", showCurrent && teal
+                    ? R.drawable.bg_widget_pill_teal : R.drawable.bg_widget_pill_coral);
         }
     }
 }

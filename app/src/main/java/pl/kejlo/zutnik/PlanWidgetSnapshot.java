@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/** Cache-only view of the timetable shared by the styled plan widgets. */
+/** Cache-only view of the timetable shared by the plan widgets. */
 final class PlanWidgetSnapshot {
 
     enum State { LOGIN_REQUIRED, SYNC_REQUIRED, READY }
@@ -25,8 +25,6 @@ final class PlanWidgetSnapshot {
     int nowMin;
     List<PlanRepository.PlanEventUi> dayEvents = Collections.emptyList();
     List<PlanRepository.PlanEventUi> upcoming = Collections.emptyList();
-    LocalDate followingDate;
-    List<PlanRepository.PlanEventUi> following = Collections.emptyList();
 
     private PlanWidgetSnapshot() {}
 
@@ -53,18 +51,9 @@ final class PlanWidgetSnapshot {
                 s.state = State.SYNC_REQUIRED;
                 return s;
             }
-            for (int offset = 1; offset <= 7; offset++) {
-                LocalDate date = s.targetDate.plusDays(offset);
-                List<PlanRepository.PlanEventUi> events = PlanDayWidgetHelper.eventsForDate(week, date, hidden);
-                if (!events.isEmpty()) {
-                    s.followingDate = date;
-                    s.following = events;
-                    break;
-                }
-            }
             s.state = State.READY;
         } catch (Exception e) {
-            Log.w(TAG, "Styled widget snapshot failed", e);
+            Log.w(TAG, "Widget snapshot failed", e);
             s.state = State.SYNC_REQUIRED;
         }
         return s;
@@ -81,22 +70,6 @@ final class PlanWidgetSnapshot {
     boolean inProgress() {
         PlanRepository.PlanEventUi next = next();
         return next != null && isToday() && next.startMin <= nowMin;
-    }
-
-    int doneCount() {
-        if (!isToday()) return 0;
-        int done = 0;
-        for (PlanRepository.PlanEventUi event : dayEvents) {
-            if (event.endMin <= nowMin) done++;
-        }
-        return done;
-    }
-
-    PlanRepository.PlanEventUi firstBadged(Context context) {
-        for (PlanRepository.PlanEventUi event : upcoming) {
-            if (!badge(context, event).isEmpty()) return event;
-        }
-        return null;
     }
 
     static String badge(Context context, PlanRepository.PlanEventUi event) {
