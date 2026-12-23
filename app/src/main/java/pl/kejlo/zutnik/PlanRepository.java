@@ -20,8 +20,11 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import okhttp3.Request;
 import okhttp3.Response;
@@ -2295,10 +2298,12 @@ public class PlanRepository {
         }
 
         public boolean contains(LocalDate date) {
-            if (date == null || startDate == null || endDate == null) {
-                return false;
-            }
-            return !date.isBefore(startDate) && !date.isAfter(endDate);
+            return overlaps(date, date);
+        }
+
+        public boolean overlaps(LocalDate first, LocalDate last) {
+            return first != null && last != null && startDate != null && endDate != null
+                    && !startDate.isAfter(last) && !endDate.isBefore(first);
         }
     }
 
@@ -2309,75 +2314,80 @@ public class PlanRepository {
     private static final String PERIOD_BREAK_SUMMER = "przerwa_dydaktyczna_letnia";
     private static final String PERIOD_BREAK_GENERIC = "przerwa_dydaktyczna";
     private static final String PERIOD_HOLIDAY_WINTER = "wakacje_zimowe";
+    private static final String PERIOD_HOLIDAY_SPRING = "wakacje_wiosenne";
     private static final String PERIOD_HOLIDAY_SUMMER = "wakacje_letnie";
+    private static final String PERIOD_RECTOR_DAY = "dzien_rektorski";
 
-    private static final String KEY_SESSION_CACHE_JSON = "session_dates_cache_json_v3";
-    private static final String KEY_SESSION_CACHE_TS = "session_dates_cache_ts_v3";
+    private static final String KEY_SESSION_CACHE_JSON = "session_dates_cache_json_v4";
+    private static final String KEY_SESSION_CACHE_TS = "session_dates_cache_ts_v4";
+    private static final String LEGACY_SESSION_CACHE_JSON = "session_dates_cache_json_v3";
     private static final long SESSION_CACHE_TTL_MS = CachePolicy.PLAN_SESSION_TTL_MS;
+    private static final String CALENDAR_URL = "https://www.zut.edu.pl/zut-studenci/organizacja-roku-akademickiego";
+    private static final String CALENDAR_DATE = "\\d{1,2}\\.\\d{1,2}\\.\\d{4}";
+    private static final DateTimeFormatter CALENDAR_DATE_FORMAT =
+            DateTimeFormatter.ofPattern("d.M.uuuu", Locale.ROOT).withResolverStyle(ResolverStyle.STRICT);
 
-    private static List<SessionPeriod> sCachedSessions;
-    private static long sCachedSessionsTs;
+    private static volatile SessionDateCache sessionDateCache;
+
+    private static final class SessionDateCache {
+        final List<SessionPeriod> periods;
+        final long fetchedAt;
+
+        SessionDateCache(List<SessionPeriod> periods, long fetchedAt) {
+            this.periods = periods;
+            this.fetchedAt = fetchedAt;
+        }
+    }
 
     public List<SessionPeriod> fetchSessionDates() {
+        SessionDateCache cached = readSessionDateCache(appContext);
         long now = System.currentTimeMillis();
-
-        if (sCachedSessions != null && (now - sCachedSessionsTs) < SESSION_CACHE_TTL_MS) {
-            return sCachedSessions;
+        if (!cached.periods.isEmpty() && now - cached.fetchedAt < SESSION_CACHE_TTL_MS) {
+            return new ArrayList<>(cached.periods);
+        }
+        if (appContext != null && !NetworkStatusHelper.isNetworkAvailable(appContext)) {
+            return new ArrayList<>(cached.periods);
         }
 
+        List<String> urls = buildCandidateCalendarUrls(LocalDate.now());
+        List<SessionPeriod> sessions = scrapeSessionDates(urls);
+        if (sessions.isEmpty()) {
+            List<String> discovered = discoverAcademicCalendarUrlsFromStudentsPage();
+            discovered.removeAll(urls);
+            sessions = scrapeSessionDates(discovered);
+        }
+        if (sessions.isEmpty()) return new ArrayList<>(cached.periods);
+
+        long fetchedAt = System.currentTimeMillis();
         if (appContext != null) {
             SharedPreferences sp = appContext.getSharedPreferences(PREFS_PLAN, Context.MODE_PRIVATE);
-            long ts = sp.getLong(KEY_SESSION_CACHE_TS, 0);
-            if ((now - ts) < SESSION_CACHE_TTL_MS) {
-                String json = SecureLocalData.readString(
-                        appContext, sp, KEY_SESSION_CACHE_JSON, null);
-                if (json != null) {
-                    List<SessionPeriod> cached = parseSessionJson(json);
-                    if (!cached.isEmpty()) {
-                        sCachedSessions = cached;
-                        sCachedSessionsTs = now;
-                        return cached;
-                    }
-                }
+            if (SecureLocalData.putString(appContext, sp, KEY_SESSION_CACHE_JSON, sessionToJson(sessions))) {
+                sp.edit().putLong(KEY_SESSION_CACHE_TS, fetchedAt).apply();
             }
         }
-
-        List<SessionPeriod> sessions = scrapeSessionDates();
-        if (!sessions.isEmpty()) {
-            sCachedSessions = sessions;
-            sCachedSessionsTs = now;
-            if (appContext != null) {
-                SharedPreferences sp = appContext.getSharedPreferences(PREFS_PLAN, Context.MODE_PRIVATE);
-                SecureLocalData.putString(
-                        appContext, sp, KEY_SESSION_CACHE_JSON, sessionToJson(sessions));
-                sp.edit().putLong(KEY_SESSION_CACHE_TS, now).apply();
-            }
-        }
-        return sessions;
+        sessionDateCache = new SessionDateCache(sessions, fetchedAt);
+        return new ArrayList<>(sessions);
     }
 
     public static List<SessionPeriod> getCachedSessionDates(Context context) {
-        if (context == null) {
-            return new ArrayList<>();
-        }
+        return new ArrayList<>(readSessionDateCache(context).periods);
+    }
 
-        long now = System.currentTimeMillis();
-        if (sCachedSessions != null && (now - sCachedSessionsTs) < SESSION_CACHE_TTL_MS) {
-            return new ArrayList<>(sCachedSessions);
-        }
+    private static SessionDateCache readSessionDateCache(Context context) {
+        SessionDateCache cached = sessionDateCache;
+        if (cached != null) return cached;
+        if (context == null) return new SessionDateCache(Collections.emptyList(), 0L);
 
         SharedPreferences sp = context.getSharedPreferences(PREFS_PLAN, Context.MODE_PRIVATE);
-        String json = SecureLocalData.readString(context, sp, KEY_SESSION_CACHE_JSON, null);
-        if (json == null || json.isEmpty()) {
-            return new ArrayList<>();
+        String json = SecureLocalData.readString(context, sp, KEY_SESSION_CACHE_JSON, "");
+        List<SessionPeriod> sessions = parseSessionJson(json);
+        long fetchedAt = sp.getLong(KEY_SESSION_CACHE_TS, 0L);
+        if (sessions.isEmpty()) {
+            sessions = parseSessionJson(SecureLocalData.readString(context, sp, LEGACY_SESSION_CACHE_JSON, ""));
+            fetchedAt = 0L;
         }
-
-        List<SessionPeriod> parsed = parseSessionJson(json);
-        if (!parsed.isEmpty()) {
-            sCachedSessions = parsed;
-            sCachedSessionsTs = now;
-        }
-        return parsed;
+        cached = new SessionDateCache(sessions, fetchedAt);
+        return cached;
     }
 
     public static SessionPeriod findActivePeriod(List<SessionPeriod> periods, LocalDate date, boolean noClassesOnly) {
@@ -2413,7 +2423,12 @@ public class PlanRepository {
             return false;
         }
         String n = name.trim().toLowerCase(Locale.ROOT);
-        return n.startsWith("przerwa_") || n.startsWith("wakacje_");
+        return isCalendarExportBoundary(n) || PERIOD_HOLIDAY_SPRING.equals(n) || PERIOD_RECTOR_DAY.equals(n);
+    }
+
+    static boolean isCalendarExportBoundary(String name) {
+        return name != null && (name.startsWith("przerwa_")
+                || PERIOD_HOLIDAY_WINTER.equals(name) || PERIOD_HOLIDAY_SUMMER.equals(name));
     }
 
     public static String getPeriodDisplayName(Context context, String name) {
@@ -2442,15 +2457,19 @@ public class PlanRepository {
                 return context.getString(R.string.period_break_generic);
             case PERIOD_HOLIDAY_WINTER:
                 return context.getString(R.string.period_holiday_winter);
+            case PERIOD_HOLIDAY_SPRING:
+                return context.getString(R.string.period_holiday_spring);
             case PERIOD_HOLIDAY_SUMMER:
                 return context.getString(R.string.period_holiday_summer);
+            case PERIOD_RECTOR_DAY:
+                return context.getString(R.string.period_rector_day);
             default:
                 return n;
         }
     }
 
-    private List<SessionPeriod> scrapeSessionDates() {
-        for (String url : buildCandidateCalendarUrls()) {
+    private List<SessionPeriod> scrapeSessionDates(List<String> urls) {
+        for (String url : urls) {
             try {
                 Request request = new Request.Builder()
                         .url(url)
@@ -2478,21 +2497,20 @@ public class PlanRepository {
         return new ArrayList<>();
     }
 
-    private List<String> buildCandidateCalendarUrls() {
+    static List<String> buildCandidateCalendarUrls(LocalDate date) {
+        int year = date.getMonthValue() >= 10 ? date.getYear() : date.getYear() - 1;
         LinkedHashSet<String> urls = new LinkedHashSet<>();
-
-        // Stable fallback URL that is often redirected to latest academic year.
-        urls.add("https://www.zut.edu.pl/zut-studenci/organizacja-roku-akademickiego-20232024.html");
-        urls.add("https://www.zut.edu.pl/zut-studenci/organizacja-roku-akademickiego.html");
-
-        int year = java.time.Year.now().getValue();
-        urls.add("https://www.zut.edu.pl/zut-studenci/organizacja-roku-akademickiego-" + year + (year + 1) + ".html");
-        urls.add("https://www.zut.edu.pl/zut-studenci/organizacja-roku-akademickiego-" + (year - 1) + year + ".html");
-        urls.add("https://www.zut.edu.pl/zut-studenci/organizacja-roku-akademickiego-" + (year + 1) + (year + 2) + ".html");
-        urls.add("https://www.zut.edu.pl/zut-studenci/organizacja-roku-akademickiego-" + (year - 2) + (year - 1) + ".html");
-
-        urls.addAll(discoverAcademicCalendarUrlsFromStudentsPage());
+        urls.add(calendarUrlForYear(year));
+        // These entry points may redirect to the university's current schedule.
+        urls.add(calendarUrlForYear(2023));
+        urls.add(CALENDAR_URL + ".html");
+        urls.add(calendarUrlForYear(year - 1));
+        urls.add(calendarUrlForYear(year + 1));
         return new ArrayList<>(urls);
+    }
+
+    private static String calendarUrlForYear(int startYear) {
+        return CALENDAR_URL + "-" + startYear + (startYear + 1) + ".html";
     }
 
     private List<String> discoverAcademicCalendarUrlsFromStudentsPage() {
@@ -2538,108 +2556,92 @@ public class PlanRepository {
         return new ArrayList<>(links);
     }
 
-    private List<SessionPeriod> parseSessionHtml(String html) {
+    static List<SessionPeriod> parseSessionHtml(String html) {
         List<SessionPeriod> sessions = new ArrayList<>();
-        DateTimeFormatter ddMMyyyy = DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale.ROOT);
-
-        String normalized = normalizeCalendarHtml(html);
-        String ascii = stripDiacritics(normalized.toLowerCase(Locale.ROOT));
         Set<String> dedup = new HashSet<>();
+        String text = normalizeCalendarHtml(html);
 
-        collectPeriods(sessions, dedup, ascii, ddMMyyyy, PERIOD_SESSION_WINTER, "sesja\\s+zimowa");
-        collectPeriods(sessions, dedup, ascii, ddMMyyyy, PERIOD_SESSION_SUMMER, "sesja\\s+letnia");
-        collectPeriods(sessions, dedup, ascii, ddMMyyyy, PERIOD_SESSION_RETAKE, "sesja\\s+poprawkowa");
+        collectPeriods(sessions, dedup, text, PERIOD_SESSION_WINTER, "sesja\\s+zimowa");
+        collectPeriods(sessions, dedup, text, PERIOD_SESSION_SUMMER, "sesja\\s+letnia");
+        collectPeriods(sessions, dedup, text, PERIOD_SESSION_RETAKE, "sesja\\s+poprawkowa");
 
-        collectPeriods(
-                sessions,
-                dedup,
-                ascii,
-                ddMMyyyy,
-                PERIOD_BREAK_WINTER,
-                "przerwa\\s+od\\s+zajec\\s+dydaktycznych\\s+w\\s+semestrze\\s+zimowym");
-        collectPeriods(
-                sessions,
-                dedup,
-                ascii,
-                ddMMyyyy,
-                PERIOD_BREAK_SUMMER,
-                "przerwa\\s+od\\s+zajec\\s+dydaktycznych\\s+w\\s+semestrze\\s+letnim");
+        String breakLabel = "przerwa\\s+od\\s+zajec\\s+dydaktycznych";
+        String winter = "\\h+w\\h+semestrze\\h+zimowym";
+        String summer = "\\h+w\\h+semestrze\\h+letnim";
+        collectPeriods(sessions, dedup, text, PERIOD_BREAK_WINTER, breakLabel + winter);
+        collectPeriods(sessions, dedup, text, PERIOD_BREAK_SUMMER, breakLabel + summer);
+        collectPeriods(sessions, dedup, text, PERIOD_BREAK_GENERIC,
+                breakLabel + "(?!" + winter + "|" + summer + ")");
 
-        boolean hasSpecificBreak = false;
-        for (SessionPeriod period : sessions) {
-            if (PERIOD_BREAK_WINTER.equals(period.name) || PERIOD_BREAK_SUMMER.equals(period.name)) {
-                hasSpecificBreak = true;
-                break;
-            }
-        }
-        if (!hasSpecificBreak) {
-            collectPeriods(
-                    sessions,
-                    dedup,
-                    ascii,
-                    ddMMyyyy,
-                    PERIOD_BREAK_GENERIC,
-                    "przerwa\\s+od\\s+zajec\\s+dydaktycznych");
-        }
+        collectPeriods(sessions, dedup, text, PERIOD_HOLIDAY_WINTER, "(?:wakacje|ferie)\\s+zimowe");
+        collectPeriods(sessions, dedup, text, PERIOD_HOLIDAY_SPRING,
+                "(?:(?:wakacje|ferie)\\s+wiosenne|przerwa\\s+wielkanocna)");
+        collectPeriods(sessions, dedup, text, PERIOD_HOLIDAY_SUMMER, "wakacje\\s+letnie");
+        collectRectorDays(sessions, dedup, text);
 
-        collectPeriods(sessions, dedup, ascii, ddMMyyyy, PERIOD_HOLIDAY_WINTER, "(wakacje|ferie)\\s+zimowe");
-        collectPeriods(sessions, dedup, ascii, ddMMyyyy, PERIOD_HOLIDAY_SUMMER, "wakacje\\s+letnie");
-
-        sessions.sort(Comparator.comparing(sp -> sp.startDate));
-        Log.d(TAG, "Parsed " + sessions.size() + " session periods from HTML");
+        sessions.sort(Comparator.comparing(period -> period.startDate));
         return sessions;
     }
 
-    private String normalizeCalendarHtml(String html) {
-        return html
+    private static String normalizeCalendarHtml(String html) {
+        String text = html.toLowerCase(Locale.ROOT)
+                .replaceAll("[\\r\\n\\t]+", " ")
+                .replaceAll("</(?:li|tr|p|div)>", "\n")
                 .replaceAll("<[^>]+>", " ")
                 .replace("&ndash;", "-")
                 .replace("&mdash;", "-")
+                .replace("&#8211;", "-")
+                .replace("&#8212;", "-")
                 .replace("&nbsp;", " ")
-                .replace("\u00A0", " ")
-                .replaceAll("\\s+", " ");
+                .replace("&#160;", " ")
+                .replaceAll("\\h+", " ");
+        return java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .replace('ł', 'l');
     }
 
-    private String stripDiacritics(String input) {
-        if (input == null) {
-            return "";
-        }
-        String normalized = java.text.Normalizer.normalize(input, java.text.Normalizer.Form.NFD)
-                .replaceAll("\\p{M}+", "");
-        return normalized
-                .replace('ł', 'l')
-                .replace('Ł', 'l')
-                .replace('đ', 'd')
-                .replace('Đ', 'd');
-    }
-
-    private void collectPeriods(
-            List<SessionPeriod> out,
-            Set<String> dedup,
-            String text,
-            DateTimeFormatter formatter,
-            String canonicalName,
-            String labelRegex) {
-
-        String pattern = labelRegex + "[^0-9]{0,60}(\\d{2}\\.\\d{2}\\.\\d{4})[^0-9]{1,30}(\\d{2}\\.\\d{2}\\.\\d{4})";
-        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
-                pattern,
-                java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE)
-                .matcher(text);
-
+    private static void collectPeriods(List<SessionPeriod> out, Set<String> dedup, String text,
+            String name, String labelRegex) {
+        String separator = "\\h*(?:r\\.)?\\h*(?:[-–—]|do)\\h*";
+        Pattern pattern = Pattern.compile(labelRegex + "[^0-9\\r\\n]{0,60}("
+                + CALENDAR_DATE + ")" + separator + "(" + CALENDAR_DATE + ")");
+        Matcher matcher = pattern.matcher(text);
         while (matcher.find()) {
             try {
-                LocalDate start = LocalDate.parse(matcher.group(1), formatter);
-                LocalDate end = LocalDate.parse(matcher.group(2), formatter);
-                if (end.isBefore(start)) {
-                    continue;
-                }
-                String dedupKey = canonicalName + "|" + start + "|" + end;
-                if (dedup.add(dedupKey)) {
-                    out.add(new SessionPeriod(canonicalName, start, end));
-                }
-            } catch (Exception ignored) {
+                LocalDate start = LocalDate.parse(matcher.group(1), CALENDAR_DATE_FORMAT);
+                LocalDate end = LocalDate.parse(matcher.group(2), CALENDAR_DATE_FORMAT);
+                addSessionPeriod(out, dedup, name, start, end);
+            } catch (java.time.format.DateTimeParseException ignored) {
+                // Invalid dates on the university page do not invalidate other periods.
             }
+        }
+    }
+
+    private static void collectRectorDays(List<SessionPeriod> out, Set<String> dedup, String text) {
+        Matcher rows = Pattern.compile("(?:dni\\h+wolne|dzien\\h+wolny)\\h+od\\h+zajec"
+                + "(?:\\h+dydaktycznych)?\\h+\\[rektorskie\\][^\\r\\n]*").matcher(text);
+        Pattern datePattern = Pattern.compile(CALENDAR_DATE);
+        while (rows.find()) {
+            Matcher dates = datePattern.matcher(rows.group());
+            while (dates.find()) {
+                try {
+                    LocalDate day = LocalDate.parse(dates.group(), CALENDAR_DATE_FORMAT);
+                    addSessionPeriod(out, dedup, PERIOD_RECTOR_DAY, day, day);
+                } catch (java.time.format.DateTimeParseException ignored) {
+                }
+            }
+        }
+    }
+
+    private static void addSessionPeriod(List<SessionPeriod> out, Set<String> dedup, String name,
+            LocalDate start, LocalDate end) {
+        // The 2026/27 HTML calendar gives the preceding year for the start of the February break.
+        if (name.startsWith("przerwa_") && start.getYear() + 1 == end.getYear()
+                && start.getMonth() == end.getMonth() && start.getDayOfMonth() <= end.getDayOfMonth()) {
+            start = start.plusYears(1);
+        }
+        if (!end.isBefore(start) && dedup.add(name + "|" + start + "|" + end)) {
+            out.add(new SessionPeriod(name, start, end));
         }
     }
 
@@ -2661,6 +2663,7 @@ public class PlanRepository {
 
     private static List<SessionPeriod> parseSessionJson(String json) {
         List<SessionPeriod> result = new ArrayList<>();
+        Set<String> dedup = new HashSet<>();
         try {
             JSONArray arr = new JSONArray(json);
             for (int i = 0; i < arr.length(); i++) {
@@ -2668,7 +2671,7 @@ public class PlanRepository {
                 String name = obj.getString("name");
                 LocalDate start = LocalDate.parse(obj.getString("start"));
                 LocalDate end = LocalDate.parse(obj.getString("end"));
-                result.add(new SessionPeriod(name, start, end));
+                addSessionPeriod(result, dedup, name, start, end);
             }
         } catch (Exception ignored) {
         }
