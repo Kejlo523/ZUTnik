@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plan_widget_live_label">Live</string>
+    <string name="plan_widget_live_description">Tagesplan mit laufendem Fortschritt</string>
+    <string name="plan_widget_band_label">ZUT-Band</string>
+    <string name="plan_widget_band_description">Tagesplan mit türkisem ZUT-Kopf</string>
+    <string name="plan_widget_graphite_label">Graphit</string>
+    <string name="plan_widget_graphite_description">Liste der Veranstaltungen in dunklen Farben</string>
+    <string name="plan_widget_rail_label">Zeitleiste</string>
+    <string name="plan_widget_rail_description">Zeitleiste mit Beginn und Ende der Veranstaltungen</string>
+    <string name="plan_widget_pastel_label">Pastell</string>
+    <string name="plan_widget_pastel_description">Veranstaltungen in Pastellfarben mit Prüfungsmarkierungen</string>
+    <string name="plan_widget_now">JETZT</string>
+    <string name="plan_widget_now_lower">jetzt</string>
+    <string name="plan_widget_in_progress_remaining">Veranstaltung läuft · noch %1$s</string>
+</resources>

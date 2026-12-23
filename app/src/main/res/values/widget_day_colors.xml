@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_band_ring">#24FFFFFF</color>
+    <color name="widget_band_row_border">@color/glass_item_border</color>
+    <color name="widget_coral">@color/widget_accent</color>
+    <color name="widget_coral_halo">#33E75C4B</color>
+    <color name="widget_count_pill">#14087F73</color>
+    <color name="widget_graphite_border">#14FFFFFF</color>
+    <color name="widget_graphite_end">#11181D</color>
+    <color name="widget_graphite_muted">#9AA6AE</color>
+    <color name="widget_graphite_row">#0DFFFFFF</color>
+    <color name="widget_graphite_row_now">#17FFFFFF</color>
+    <color name="widget_graphite_start">#1C262D</color>
+    <color name="widget_graphite_text">#EEF2F3</color>
+    <color name="widget_live_row">@color/glass_item_bg</color>
+    <color name="widget_on_band">#FFFFFF</color>
+    <color name="widget_on_band_muted">#CCFFFFFF</color>
+    <color name="widget_pastel_muted">@color/glass_text_secondary</color>
+    <color name="widget_preview_pastel_auditory">#E4F4F1</color>
+    <color name="widget_preview_pastel_lab">#F1E7F5</color>
+    <color name="widget_preview_pastel_lecture">#E7EDF8</color>
+    <color name="widget_preview_ring_lab">#B795C7</color>
+    <color name="widget_preview_ring_lecture">#8EA3CF</color>
+    <color name="widget_rail_dot">#087F73</color>
+    <color name="widget_rail_line">#1F172026</color>
+    <color name="widget_row_now">#FFFFFFFF</color>
+    <color name="widget_row_white">@color/glass_item_bg</color>
+    <color name="widget_strip_auditory">@color/plan_event_auditory_bg</color>
+    <color name="widget_strip_lab">@color/plan_event_lab_bg</color>
+    <color name="widget_strip_lecture">@color/plan_event_lecture_bg</color>
+    <color name="widget_teal">#087F73</color>
+    <color name="widget_teal_accent">#087F73</color>
+    <color name="widget_teal_dark">#065A53</color>
+    <color name="widget_teal_soft">#33087F73</color>
+    <color name="widget_tile_text">#172026</color>
+    <color name="widget_track">#14172026</color>
+</resources>

@@ -91,55 +91,70 @@
 
         <activity android:name=".AboutActivity" />
 
+        <!-- Na żywo uses the original daily widget component so existing pins carry over. -->
         <receiver
             android:name=".PlanDayWidgetProvider"
-            android:exported="false">
+            android:exported="false"
+            android:label="@string/plan_widget_live_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
 
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/widget_plan_day_info" />
+                android:resource="@xml/widget_plan_live_info" />
         </receiver>
 
         <receiver
-            android:name=".PlanCountdownWidgetProvider"
+            android:name=".PlanBandWidgetProvider"
             android:exported="false"
-            android:label="@string/widget_countdown_label">
+            android:label="@string/plan_widget_band_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
 
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/widget_plan_countdown_info" />
+                android:resource="@xml/widget_plan_band_info" />
         </receiver>
 
         <receiver
-            android:name=".PlanTimelineWidgetProvider"
+            android:name=".PlanGraphiteWidgetProvider"
             android:exported="false"
-            android:label="@string/widget_timeline_label">
+            android:label="@string/plan_widget_graphite_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
 
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/widget_plan_timeline_info" />
+                android:resource="@xml/widget_plan_graphite_info" />
         </receiver>
 
         <receiver
-            android:name=".PlanTilesWidgetProvider"
+            android:name=".PlanRailWidgetProvider"
             android:exported="false"
-            android:label="@string/widget_tiles_label">
+            android:label="@string/plan_widget_rail_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
 
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/widget_plan_tiles_info" />
+                android:resource="@xml/widget_plan_rail_info" />
+        </receiver>
+
+        <receiver
+            android:name=".PlanPastelWidgetProvider"
+            android:exported="false"
+            android:label="@string/plan_widget_pastel_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_plan_pastel_info" />
         </receiver>
 
         <service

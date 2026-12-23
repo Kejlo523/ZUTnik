@@ -67,20 +67,6 @@
     <color name="glass_item_bg">#66FFFFFF</color>
     <color name="glass_item_border">#18000000</color>
 
-    <color name="widget_countdown_bg_start">#0B9484</color>
-    <color name="widget_countdown_bg_end">#065A53</color>
-    <color name="widget_countdown_card">#2E000000</color>
-    <color name="widget_on_dark">#FFFFFF</color>
-    <color name="widget_on_dark_muted">#C7FFFFFF</color>
-    <color name="widget_cookie">#1FFFFFFF</color>
     <color name="widget_accent">#E75C4B</color>
     <color name="widget_lime">#B5D96B</color>
-    <color name="widget_lime_soft">#D7EBA9</color>
-    <color name="widget_on_lime">#1F2A0E</color>
-    <color name="widget_tiles_bg">#101317</color>
-    <color name="widget_tiles_card">#1E252C</color>
-    <color name="widget_tiles_track">#323B44</color>
-    <color name="widget_tiles_light">#F4F6F7</color>
-    <color name="widget_on_light">#172026</color>
-    <color name="widget_on_light_muted">#68747D</color>
 </resources>

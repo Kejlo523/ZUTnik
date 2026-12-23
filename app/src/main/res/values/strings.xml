@@ -328,64 +328,17 @@
   <string name="plan_widget_refreshed_prefix">Odświeżono: </string>
   <string name="plan_widget_refresh_desc">Odśwież widget</string>
   <string name="plan_widget_label_today">Dzisiaj</string>
-  <string name="plan_widget_refreshed_placeholder">Odświeżono: —:—</string>
-  <string name="plan_widget_item_title_placeholder">Przedmiot</string>
-  <string name="plan_widget_item_time_placeholder">08:00–09:30</string>
-  <string name="plan_widget_item_room_placeholder">Sala 123</string>
-  <string name="plan_widget_item_type_placeholder">W</string>
   <string name="plan_widget_room_format">Sala %1$s</string>
   <string name="plan_widget_group_format">gr. %1$s</string>
   <string name="plan_widget_cached_at">Plan z pamięci · %1$s</string>
   <string name="plan_widget_empty_state">Brak zajęć do wyświetlenia</string>
-  <string name="plan_widget_preview_title_first" translatable="false">Matematyka II</string>
   <string name="plan_widget_preview_time_first" translatable="false">10:15–11:45</string>
   <string name="plan_widget_preview_room_first" translatable="false">WI1-12</string>
-  <string name="plan_widget_preview_title_second" translatable="false">Transmisja danych</string>
   <string name="plan_widget_preview_time_second" translatable="false">12:15–13:45</string>
   <string name="plan_widget_preview_room_second" translatable="false">WI2-227</string>
   <string name="plan_widget_preview_refreshed">Odświeżono: 10:24</string>
-  <string name="plan_widget_subtitle_next_preview">Najbliższe za 24 min</string>
-  <string name="plan_widget_preview_room_group_first">Sala WI1-12  ·  gr. K1</string>
-  <string name="plan_widget_preview_meta_first" translatable="false">10:15–11:45   W</string>
-  <string name="plan_widget_preview_meta_second" translatable="false">12:15–13:45   Ć</string>
-  <string name="plan_widget_preview_meta_third" translatable="false">14:15–15:45   L</string>
-  <string name="plan_widget_preview_room_group_second" translatable="false">Sala WI2-227  ·  gr. S1</string>
-  <string name="plan_widget_preview_title_third" translatable="false">Grafika i wizualizacja</string>
-  <string name="plan_widget_preview_room_group_third" translatable="false">Sala WI2-216  ·  gr. L2</string>
   <string name="plan_widget_preview_cached">Plan z pamięci · 10:24</string>
-  <string name="widget_countdown_label">Odliczanie</string>
-  <string name="widget_countdown_description">Wielkie odliczanie do najbliższych zajęć</string>
-  <string name="widget_timeline_label">Oś dnia</string>
-  <string name="widget_timeline_description">Dzień zajęć jako oś z kropek i krótka lista</string>
-  <string name="widget_tiles_label">Kafelki</string>
-  <string name="widget_tiles_description">Najbliższe zajęcia, sala i kolokwia w kafelkach</string>
-  <string name="widget_unit_minutes">MIN</string>
-  <string name="widget_until_start">do zajęć</string>
-  <string name="widget_until_end">do końca</string>
-  <string name="widget_starts_at">start o</string>
-  <string name="widget_ends_at">koniec o</string>
-  <string name="widget_starts_in">start za</string>
-  <string name="widget_ends_in">koniec za</string>
-  <string name="widget_next">następne</string>
-  <string name="widget_now">teraz</string>
-  <string name="widget_room">sala</string>
-  <string name="widget_today">dziś</string>
-  <string name="widget_tomorrow">jutro</string>
-  <string name="widget_day_end">koniec dnia</string>
   <string name="widget_classes_count">zajęć: %1$d</string>
-  <string name="widget_free_title">Wolne</string>
-  <string name="widget_free_subtitle">Brak zajęć w najbliższym tygodniu</string>
-  <string name="widget_preview_countdown" translatable="false">24</string>
-  <string name="widget_preview_room" translatable="false">WI1-12</string>
-  <string name="widget_preview_group" translatable="false">gr. K1</string>
-  <string name="widget_preview_type" translatable="false">Wykład</string>
-  <string name="widget_preview_teacher_time" translatable="false">10:15–11:45 · dr Nowak</string>
-  <string name="widget_preview_header" translatable="false">wtorek, 15 grudnia</string>
-  <string name="widget_preview_progress" translatable="false">0/3</string>
-  <string name="widget_preview_badge" translatable="false">KOLOKWIUM!</string>
-  <string name="widget_preview_following" translatable="false">zajęć: 2 · 8:15–11:45</string>
-  <string name="widget_preview_start_second" translatable="false">12:15</string>
-  <string name="widget_preview_start_third" translatable="false">14:15</string>
   <string name="about_title">O aplikacji</string>
   <string name="about_rate_title">Oceń aplikację</string>
   <string name="about_rate_desc">Twoja opinia pomaga nam rozwijać ZUTnika!</string>

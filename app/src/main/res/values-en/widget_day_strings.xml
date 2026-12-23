@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plan_widget_live_label">Live</string>
+    <string name="plan_widget_live_description">Daily timetable with live class progress</string>
+    <string name="plan_widget_band_label">ZUT Band</string>
+    <string name="plan_widget_band_description">Daily timetable with a teal ZUT header</string>
+    <string name="plan_widget_graphite_label">Graphite</string>
+    <string name="plan_widget_graphite_description">Class list in a dark palette</string>
+    <string name="plan_widget_rail_label">Rail</string>
+    <string name="plan_widget_rail_description">Class timeline with start and end times</string>
+    <string name="plan_widget_pastel_label">Pastel</string>
+    <string name="plan_widget_pastel_description">Pastel class list with test badges</string>
+    <string name="plan_widget_now">NOW</string>
+    <string name="plan_widget_now_lower">now</string>
+    <string name="plan_widget_in_progress_remaining">Class in progress · %1$s left</string>
+</resources>

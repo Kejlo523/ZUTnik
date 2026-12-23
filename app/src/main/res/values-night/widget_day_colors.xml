@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_count_pill">#2626CEBA</color>
+    <color name="widget_preview_pastel_auditory">#263B3A</color>
+    <color name="widget_preview_pastel_lab">#352F40</color>
+    <color name="widget_preview_pastel_lecture">#2C374D</color>
+    <color name="widget_rail_dot">#26C8B2</color>
+    <color name="widget_rail_line">#36FFFFFF</color>
+    <color name="widget_row_now">#FF303B44</color>
+    <color name="widget_teal_accent">#35C9B6</color>
+    <color name="widget_teal_soft">#5935C9B6</color>
+    <color name="widget_tile_text">#F3F5F6</color>
+    <color name="widget_track">#26FFFFFF</color>
+</resources>

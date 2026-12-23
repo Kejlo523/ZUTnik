@@ -22,6 +22,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -188,9 +189,10 @@ public final class PlanDayWidgetHelper {
 
     static final Class<?>[] PROVIDERS = {
             PlanDayWidgetProvider.class,
-            PlanCountdownWidgetProvider.class,
-            PlanTimelineWidgetProvider.class,
-            PlanTilesWidgetProvider.class,
+            PlanBandWidgetProvider.class,
+            PlanGraphiteWidgetProvider.class,
+            PlanRailWidgetProvider.class,
+            PlanPastelWidgetProvider.class,
     };
 
     /** Cache-only redraw of every plan widget style. */
@@ -202,13 +204,13 @@ public final class PlanDayWidgetHelper {
     }
 
     static String shortType(String typeLabel, String typeClass) {
-        String value = typeLabel != null ? typeLabel.trim().toLowerCase(java.util.Locale.ROOT) : "";
+        String value = typeLabel != null ? typeLabel.trim().toLowerCase(Locale.ROOT) : "";
         if (value.contains("labor")) return "L";
         if (value.contains("wyk") || value.contains("lecture")) return "W";
         if (value.contains("ćw") || value.contains("cw") || value.contains("aud")) return "Ć";
         if (value.contains("projekt")) return "P";
         if (value.contains("semin")) return "S";
-        String fallback = typeClass != null ? typeClass.trim().toUpperCase(java.util.Locale.ROOT) : "";
+        String fallback = typeClass != null ? typeClass.trim().toUpperCase(Locale.ROOT) : "";
         return fallback.length() > 2 ? fallback.substring(0, 2) : fallback;
     }
 
@@ -223,6 +225,10 @@ public final class PlanDayWidgetHelper {
             return value.substring(0, value.length() - suffix.length()).trim();
         }
         return value;
+    }
+
+    static Locale locale(Context context) {
+        return context.getResources().getConfiguration().getLocales().get(0);
     }
 
     public static final class RefreshWorker extends Worker {
