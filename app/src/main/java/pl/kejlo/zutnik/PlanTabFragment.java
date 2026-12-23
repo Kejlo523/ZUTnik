@@ -83,6 +83,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -155,6 +156,7 @@ public class PlanTabFragment extends ZutnikTabFragment {
 
     private TextView tvHeaderLabel;
     private TextView tvPlanToolbarSubtitle;
+    private TextView calendarPeriodLabel;
     private LinearProgressIndicator planSyncProgress;
     private Toolbar toolbar;
 
@@ -199,7 +201,7 @@ public class PlanTabFragment extends ZutnikTabFragment {
     private final java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newFixedThreadPool(3);
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
 
-    private volatile List<PlanRepository.SessionPeriod> sessionDates = new ArrayList<>();
+    private List<PlanRepository.SessionPeriod> sessionDates = Collections.emptyList();
     private final Object forceRefreshLock = new Object();
     private int planSelectionVersion;
     private final Set<Integer> deferredPageRefreshes = new HashSet<>();
@@ -568,6 +570,7 @@ public class PlanTabFragment extends ZutnikTabFragment {
 
         viewPager = tabFind(R.id.planViewPager);
 
+        createCalendarPeriodLabel();
         setupWeekdayHeadersForMonth();
         setupTimeColumn();
         setupViewModeButtons();
@@ -688,43 +691,73 @@ public class PlanTabFragment extends ZutnikTabFragment {
 
         setupFab();
 
-        // Load session dates in background
         Context appContext = requireContext().getApplicationContext();
         executor.execute(() -> {
-            NetworkRefreshPolicy.Decision decision = NetworkRefreshPolicy.evaluate(
-                    appContext,
-                    NetworkRefreshPolicy.Module.SESSION,
-                    NetworkRefreshPolicy.Mode.SCREEN_AUTO,
-                    "academic_calendar",
-                    0L);
-            List<PlanRepository.SessionPeriod> sessions;
-            if (decision.allowNetwork) {
-                NetworkRefreshPolicy.recordAttempt(
-                        appContext,
-                        NetworkRefreshPolicy.Module.SESSION,
-                        NetworkRefreshPolicy.Mode.SCREEN_AUTO,
-                        "academic_calendar");
-                sessions = planRepository.fetchSessionDates();
-                if (sessions != null && !sessions.isEmpty()) {
-                    NetworkRefreshPolicy.recordSuccess(
-                            appContext,
-                            NetworkRefreshPolicy.Module.SESSION,
-                            "academic_calendar");
-                }
-            } else {
-                sessions = PlanRepository.getCachedSessionDates(appContext);
-            }
-            if (sessions != null && !sessions.isEmpty()) {
-                sessionDates = sessions;
-                // Refresh displayed pages so session markers appear
-                handler.post(this::notifyAllPlanPagesChanged);
-            }
+            List<PlanRepository.SessionPeriod> cached = PlanRepository.getCachedSessionDates(appContext);
+            handler.post(() -> updateCalendarPeriods(cached));
+            List<PlanRepository.SessionPeriod> refreshed = planRepository.fetchSessionDates();
+            handler.post(() -> updateCalendarPeriods(refreshed));
         });
 
         loadPlanForCurrentMode();
         runIntroAnimations();
         achievementViewedModes.add(viewModeId);
         handler.postDelayed(this::maybeUnlockAmbientPlanAchievement, 900L);
+    }
+
+    private void updateCalendarPeriods(List<PlanRepository.SessionPeriod> periods) {
+        if (rootView == null || sessionDates.equals(periods)) return;
+        sessionDates = periods;
+        updateCalendarPeriodLabel();
+        notifyAllPlanPagesChanged();
+    }
+
+    private void createCalendarPeriodLabel() {
+        LinearLayout content = tabFind(R.id.planContentRoot);
+        calendarPeriodLabel = new TextView(requireContext());
+        calendarPeriodLabel.setId(R.id.planCalendarPeriodLabel);
+        calendarPeriodLabel.setTextSize(13f);
+        calendarPeriodLabel.setTextColor(ThemeManager.resolveColor(requireContext(), R.attr.mzText));
+        calendarPeriodLabel.setGravity(Gravity.CENTER);
+        calendarPeriodLabel.setPadding(dpToPx(10), dpToPx(5), dpToPx(10), dpToPx(5));
+        calendarPeriodLabel.setVisibility(View.GONE);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(dpToPx(8), dpToPx(4), dpToPx(8), dpToPx(4));
+        content.addView(calendarPeriodLabel, 0, params);
+    }
+
+    private void updateCalendarPeriodLabel() {
+        if (calendarPeriodLabel == null || currentDate == null) return;
+        LocalDate first = currentDate;
+        LocalDate last = currentDate;
+        if (isWeekMode()) {
+            first = currentDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+            last = first.plusDays(6);
+        } else if (isMonthMode()) {
+            first = currentDate.withDayOfMonth(1);
+            last = currentDate.with(TemporalAdjusters.lastDayOfMonth());
+        }
+
+        Set<String> labels = new LinkedHashSet<>();
+        PlanRepository.SessionPeriod firstPeriod = null;
+        for (PlanRepository.SessionPeriod period : sessionDates) {
+            if (period.overlaps(first, last)) {
+                if (firstPeriod == null) firstPeriod = period;
+                labels.add(PlanRepository.getPeriodDisplayName(requireContext(), period.name));
+            }
+        }
+        if (firstPeriod == null) {
+            calendarPeriodLabel.setVisibility(View.GONE);
+            return;
+        }
+
+        String label = TextUtils.join(" · ", labels);
+        if (!TextUtils.equals(calendarPeriodLabel.getText(), label)) calendarPeriodLabel.setText(label);
+        int color = resolvePeriodMarkerColor(firstPeriod);
+        int card = ThemeManager.resolveColor(requireContext(), R.attr.mzCardSoft);
+        calendarPeriodLabel.setBackground(buildRoundedBg(ColorUtils.blendARGB(card, color, 0.13f), color));
+        calendarPeriodLabel.setVisibility(View.VISIBLE);
     }
 
     public void handleLauncherShortcut(@NonNull String action) {
@@ -918,6 +951,7 @@ public class PlanTabFragment extends ZutnikTabFragment {
         viewPager = null;
         planSyncProgress = null;
         tvPlanToolbarSubtitle = null;
+        calendarPeriodLabel = null;
         toolbar = null;
         rootView = null;
         super.onDestroyView();
@@ -1032,6 +1066,7 @@ public class PlanTabFragment extends ZutnikTabFragment {
         }
 
         currentDate = newDate;
+        updateCalendarPeriodLabel();
 
         PlanRepository.PlanResult cached = getPlanFromCache(viewModeId, currentDate);
         if (cached != null && cached.headerLabel != null) {
@@ -2455,6 +2490,19 @@ public class PlanTabFragment extends ZutnikTabFragment {
             return added;
         }
 
+        private TextView createMonthCellHint(int textColor) {
+            TextView hint = new TextView(context);
+            hint.setTextSize(9f);
+            hint.setTextColor(textColor);
+            hint.setMaxLines(1);
+            hint.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.topMargin = dpToPx(2);
+            hint.setLayoutParams(params);
+            return hint;
+        }
+
         private void renderMonthPage(PlanPageViewHolder holder, PlanRepository.PlanResult result) {
             if (holder.monthGrid == null) {
                 holder.monthGrid = new GridLayout(context);
@@ -2524,32 +2572,36 @@ public class PlanTabFragment extends ZutnikTabFragment {
                         tvNum.setTextSize(14f);
                         tvNum.setTypeface(Typeface.DEFAULT_BOLD);
                         cellRoot.addView(tvNum);
-                        TextView tvHint = new TextView(context);
-                        tvHint.setText(R.string.plan_month_cell_has_events_hint);
-                        tvHint.setTextSize(9f);
-                        tvHint.setTextColor(hintText);
-                        tvHint.setMaxLines(1);
-                        tvHint.setEllipsize(TextUtils.TruncateAt.END);
-                        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.WRAP_CONTENT,
-                                LinearLayout.LayoutParams.WRAP_CONTENT);
-                        hintLp.topMargin = dpToPx(2);
-                        tvHint.setLayoutParams(hintLp);
-                        cellRoot.addView(tvHint);
-                        holder.monthCells.put(cell.date, cellRoot);
-                    }
-                    if (created || cellRoot.isActivated() != cell.hasPlan) {
-                        cellRoot.setActivated(cell.hasPlan);
-                        cellRoot.setBackground(buildRoundedBg(cell.hasPlan ? eventBg : cellBg,
-                                cell.hasPlan ? eventBorder : cellBorder));
-                        cellRoot.getChildAt(1).setVisibility(cell.hasPlan ? View.VISIBLE : View.GONE);
-                        cellRoot.setOnClickListener(cell.hasPlan ? v -> {
+                        cellRoot.addView(createMonthCellHint(hintText));
+                        cellRoot.addView(createMonthCellHint(hintText));
+                        cellRoot.setOnClickListener(v -> {
                             setCurrentViewMode(ViewMode.DAY);
                             currentDate = cell.date;
                             baseDate = currentDate;
                             if (viewPager != null) viewPager.setCurrentItem(VP_START_POSITION, false);
                             loadPlanForCurrentMode();
-                        } : null);
+                        });
+                        holder.monthCells.put(cell.date, cellRoot);
+                    }
+
+                    PlanRepository.SessionPeriod period = PlanRepository.findActivePeriod(sessionDates, cell.date, false);
+                    if (created || cellRoot.isActivated() != cell.hasPlan || cellRoot.getTag() != period) {
+                        cellRoot.setActivated(cell.hasPlan);
+                        cellRoot.setTag(period);
+                        int markerColor = period != null ? resolvePeriodMarkerColor(period) : cellBorder;
+                        int background = cell.hasPlan ? eventBg : cellBg;
+                        if (period != null) background = ColorUtils.blendARGB(background, markerColor, 0.12f);
+                        cellRoot.setBackground(buildRoundedBg(background,
+                                period != null ? markerColor : cell.hasPlan ? eventBorder : cellBorder));
+                        TextView eventsHint = (TextView) cellRoot.getChildAt(1);
+                        eventsHint.setText(R.string.plan_month_cell_has_events_hint);
+                        eventsHint.setVisibility(cell.hasPlan ? View.VISIBLE : View.GONE);
+                        TextView periodHint = (TextView) cellRoot.getChildAt(2);
+                        if (period != null) {
+                            periodHint.setText(PlanRepository.getPeriodDisplayName(context, period.name));
+                        }
+                        periodHint.setVisibility(period != null ? View.VISIBLE : View.GONE);
+                        cellRoot.setClickable(cell.hasPlan || period != null);
                     }
                     children.add(cellRoot);
                     dates.add(cell.date);
@@ -3988,7 +4040,7 @@ public class PlanTabFragment extends ZutnikTabFragment {
         long gapDays = hasForwardRange ? java.time.temporal.ChronoUnit.DAYS.between(prevDate, curDate) : 0L;
 
         for (PlanRepository.SessionPeriod period : sessionDates) {
-            if (period == null || period.endDate == null) {
+            if (period == null || period.endDate == null || period.endDate.equals(period.startDate)) {
                 continue;
             }
 
@@ -4055,6 +4107,7 @@ public class PlanTabFragment extends ZutnikTabFragment {
             return "";
         }
         String name = PlanRepository.getPeriodDisplayName(requireContext(), period.name);
+        if (period.startDate.equals(period.endDate)) return name;
         int prefixRes;
         if (PlanRepository.isSessionPeriodName(period.name)) {
             prefixRes = start ? R.string.session_start_label : R.string.session_end_label;

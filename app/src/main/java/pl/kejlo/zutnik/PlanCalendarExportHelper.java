@@ -835,7 +835,7 @@ public final class PlanCalendarExportHelper {
             if (period == null || period.startDate == null || period.endDate == null) {
                 continue;
             }
-            if (PlanRepository.isNoClassesPeriodName(period.name)) {
+            if (PlanRepository.isCalendarExportBoundary(period.name)) {
                 noClasses.add(period);
             }
         }

@@ -439,6 +439,8 @@
   <string name="period_break_summer_semester">Didaktische Pause (Sommersemester)</string>
   <string name="period_break_generic">Didaktische Pause</string>
   <string name="period_holiday_winter">Winterferien</string>
+  <string name="period_holiday_spring">Frühlingsferien</string>
+  <string name="period_rector_day">Vorlesungsfreier Tag</string>
   <string name="period_holiday_summer">Sommerferien</string>
   <string name="about_logo_desc">ZUTnik-Logo</string>
   <string name="common_close">Schließen</string>

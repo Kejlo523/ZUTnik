@@ -556,6 +556,8 @@
   <string name="period_break_summer_semester">Didactic break (summer semester)</string>
   <string name="period_break_generic">Didactic break</string>
   <string name="period_holiday_winter">Winter holidays</string>
+  <string name="period_holiday_spring">Spring holidays</string>
+  <string name="period_rector_day">Rector’s day off</string>
   <string name="period_holiday_summer">Summer holidays</string>
   <!-- Extracted Strings -->
   <string name="useful_links_badge_recommended">Recommended</string>

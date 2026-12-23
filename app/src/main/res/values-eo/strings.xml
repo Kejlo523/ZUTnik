@@ -436,6 +436,8 @@
   <string name="period_break_summer_semester">przerwa dydaktyczna (semestr letni)</string>
   <string name="period_break_generic">przerwa dydaktyczna</string>
   <string name="period_holiday_winter">wakacje zimowe</string>
+  <string name="period_holiday_spring">printempaj ferioj</string>
+  <string name="period_rector_day">rektora libera tago</string>
   <string name="period_holiday_summer">wakacje letnie</string>
   <string name="about_logo_desc">Godło ZUTnik</string>
   <string name="common_close">Zamknij luk</string>

@@ -382,6 +382,8 @@
   <string name="period_break_summer_semester">перерва від занять (літній семестр)</string>
   <string name="period_break_generic">перерва від занять</string>
   <string name="period_holiday_winter">зимові канікули</string>
+  <string name="period_holiday_spring">весняні канікули</string>
+  <string name="period_rector_day">ректорський вихідний</string>
   <string name="period_holiday_summer">літні канікули</string>
   <!-- Extracted Strings -->
   <string name="useful_links_badge_recommended">Рекомендовано</string>

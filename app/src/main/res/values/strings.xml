@@ -769,6 +769,8 @@
   <string name="period_break_summer_semester">przerwa dydaktyczna (semestr letni)</string>
   <string name="period_break_generic">przerwa dydaktyczna</string>
   <string name="period_holiday_winter">wakacje zimowe</string>
+  <string name="period_holiday_spring">wakacje wiosenne</string>
+  <string name="period_rector_day">dzień rektorski</string>
   <string name="period_holiday_summer">wakacje letnie</string>
   <!-- Extracted Strings -->
   <string name="useful_links_badge_recommended">Polecane</string>
